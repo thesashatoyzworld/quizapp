@@ -23,7 +23,7 @@ type Data = {
 };
 
 // A/B offer under the free top-3. One per person (the cabinet picks it by id); utm_medium tells them apart.
-const OFFERS: Record<Offer, { file: string; title: (more: number) => string; text: (more: number) => string; cta: string; note: string; url: string }> = {
+const OFFERS: Record<Offer, { file: string; title: (more: number) => string; text: (more: number) => string; cta: string; note: string; url: string; bar: string; barNote: string; barCta: string }> = {
   potok: {
     file: 'поток_спроса.exe',
     title: () => 'Заход есть. Теперь налей в него свой смысл',
@@ -31,6 +31,9 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     cta: 'Забрать «Поток Спроса»',
     note: 'сначала видео на 6 минут, потом решаешь',
     url: 'https://thesashatoyz.com/potok-sprosa?utm_source=kabinet&utm_medium=zalety_a&utm_campaign=potok',
+    bar: 'Как налить свой смысл в чужой заход',
+    barNote: '«Поток Спроса» · видео 6 минут',
+    barCta: 'Смотреть',
   },
   '360': {
     file: 'личный_бренд_360.exe',
@@ -39,6 +42,9 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     cta: 'Встать в лист ожидания',
     note: 'напишу лично, когда открою набор',
     url: 'https://thesashatoyz.com/360?from=zalety-b&utm_source=kabinet&utm_medium=zalety_b&utm_campaign=360',
+    bar: 'Личный бренд на 360',
+    barNote: 'результат за 3 месяца или возврат',
+    barCta: 'В лист',
   },
 };
 
@@ -55,14 +61,13 @@ function OfferCard({ kind, more, onOpen, onTrack }: { kind: Offer; more: number;
     onTrack('cta_view', { offer: kind });
   }, [kind, onTrack]);
   return (
-    <section className="zl-offer" aria-label={o.title(more)}>
-      <div className="zl-offer-body">
-        <h2>{o.title(more)}</h2>
-        <a className="zl-offer-cta" href={o.url} target="_blank" rel="noopener"
-          onClick={(e) => { onTrack('cta_click', { offer: kind }); e.preventDefault(); onOpen(o.url); }}>{o.cta} →</a>
-        <div className="zl-offer-note">{o.note}</div>
+    <aside className="zl-bar" aria-label={o.bar}>
+      <div className="zl-bar-in">
+        <div className="zl-bar-txt"><b>{o.bar}</b><span>{o.barNote}</span></div>
+        <a className="zl-bar-cta" href={o.url} target="_blank" rel="noopener"
+          onClick={(e) => { onTrack('cta_click', { offer: kind }); e.preventDefault(); onOpen(o.url); }}>{o.barCta} →</a>
       </div>
-    </section>
+    </aside>
   );
 }
 
@@ -385,7 +390,17 @@ function ZaletyInner() {
       {view === 'main' && <header className="zl-top">
         <a className="zl-back" href="/dostup">‹ Кабинет</a>
         <div className="zl-brand">Залёты ниши</div>
-        <div className="zl-sub">Каждый понедельник 3 рилса, которые залетели в твоей нише: почему и какой заход взять себе</div>
+        {choice && !picking ? (
+          <div className="zl-nrow">
+            <span>{choice.title}</span>
+            <button type="button" className="zl-link" onClick={() => {
+              setPicking(true); setMsg(null);
+              track(data?.choice?.nextChange && !data?.paid ? 'niche_blocked' : 'picker', { first: false });
+            }}>сменить</button>
+          </div>
+        ) : (
+          <div className="zl-sub">Каждый понедельник 3 рилса, которые залетели в твоей нише: почему и какой заход взять себе</div>
+        )}
         <OpenInBrowser path="/zalety" className="zl-browser" />
       </header>}
 
@@ -460,22 +475,6 @@ function ZaletyInner() {
 
       {state === 'ok' && data && choice && !picking && view === 'main' && (
         <>
-          <div className="zl-niche">
-            <div>
-              <div className="zl-niche-label">Твоя ниша</div>
-              <div className="zl-niche-name">{choice.title}</div>
-            </div>
-            <button type="button" className="zl-change" onClick={() => {
-              setPicking(true); setMsg(null);
-              track(data.choice?.nextChange && !data.paid ? 'niche_blocked' : 'picker', { first: false });
-            }}>Сменить</button>
-          </div>
-          {data.ref && !data.all && data.more > 0 && (
-            <button type="button" className="zl-unlock" onClick={() => openRef('top')}>
-              <span aria-hidden="true">🔓</span> Открыть ещё {data.more} {plural(data.more, 'залёт', 'залёта', 'залётов')} <em>позови друга →</em>
-            </button>
-          )}
-          {data.offer && <OfferCard kind={data.offer} more={data.more} onOpen={openLink} onTrack={track} />}
           {data.paid && data.weeks.length > 1 && (
             <div className="zl-full">
               <div className="zl-full-label">Архив недель</div>
@@ -489,7 +488,18 @@ function ZaletyInner() {
               </div>
             </div>
           )}
-          {data.week && <div className="zl-week">Залёты недели от {ddmm(data.week)}{data.week === latest ? '. Следующие в понедельник.' : '.'}</div>}
+          {data.week && (
+            <div className="zl-week">
+              <span>Неделя от {ddmm(data.week)}</span>
+              {data.ref && !data.all && data.more > 0 ? (
+                <button type="button" className="zl-link" onClick={() => openRef('top')}>
+                  {data.picks.length} из {data.picks.length + data.more} · открыть все
+                </button>
+              ) : (
+                <span>{data.week === latest ? 'следующие в понедельник' : ''}</span>
+              )}
+            </div>
+          )}
           {data.picks.length === 0 ? (
             <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
@@ -499,6 +509,7 @@ function ZaletyInner() {
           {data.ref && data.all && (
             <button type="button" className="zl-ghost" onClick={() => openRef('done')}>Позвать ещё друзей</button>
           )}
+          {data.offer && <OfferCard kind={data.offer} more={data.more} onOpen={openLink} onTrack={track} />}
         </>
       )}
 
@@ -572,7 +583,26 @@ function ZaletyInner() {
           min-height: 40px; padding: 0 14px; border-radius: 10px; cursor: pointer; background: var(--zl-bg);
           border: 1px solid var(--zl-line); font-family: inherit; font-weight: 700; font-size: 13.5px; color: var(--zl-text);
         }
-        .zl-week { font-size: 13px; color: var(--zl-muted); margin: 4px 2px 14px; }
+        .zl-week { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; color: var(--zl-muted); margin: 0 2px 12px; }
+        .zl-nrow { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; }
+        .zl-nrow span { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 18px; letter-spacing: -0.01em; }
+        .zl-link { background: none; border: none; padding: 6px 0; cursor: pointer; font-family: inherit; font-weight: 700; font-size: 13.5px; color: var(--zl-accent); text-decoration: underline; text-underline-offset: 3px; }
+        .zl-wrap:has(.zl-bar) { padding-bottom: 120px; }
+        .zl-bar {
+          position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+          background: var(--zl-surface); border-top: 1px solid var(--zl-line);
+          padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+          box-shadow: 0 -6px 20px oklch(0.16 0.015 55 / 0.06);
+        }
+        .zl-bar-in { max-width: 540px; margin: 0 auto; display: flex; align-items: center; gap: 12px; }
+        .zl-bar-txt { flex: 1; min-width: 0; }
+        .zl-bar-txt b { display: block; font-size: 14px; line-height: 1.25; }
+        .zl-bar-txt span { display: block; font-size: 12px; color: var(--zl-muted); margin-top: 2px; }
+        .zl-bar-cta {
+          flex: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 12px;
+          background: var(--zl-accent); color: oklch(0.99 0.005 75); text-decoration: none;
+          font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 15px; white-space: nowrap;
+        }
 
         .zl-pick { background: var(--zl-surface); border: 1px solid var(--zl-line); border-radius: 18px; overflow: hidden; margin-bottom: 14px; }
         .zl-cover { position: relative; display: block; width: 100%; aspect-ratio: 4 / 5; padding: 0; border: none; cursor: pointer; background: var(--zl-line); }
