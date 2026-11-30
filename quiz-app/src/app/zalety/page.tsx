@@ -40,7 +40,9 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
   },
 };
 
-function OfferCard({ kind, more, onOpen, onTrack }: { kind: Offer; more: number; onOpen: (url: string) => void; onTrack: (ev: 'cta_view' | 'cta_click', offer: Offer) => void }) {
+type Track = (ev: string, meta?: Record<string, string | number | boolean>) => void;
+
+function OfferCard({ kind, more, onOpen, onTrack }: { kind: Offer; more: number; onOpen: (url: string) => void; onTrack: Track }) {
   const o = OFFERS[kind];
   useEffect(() => {
     try {
@@ -48,7 +50,7 @@ function OfferCard({ kind, more, onOpen, onTrack }: { kind: Offer; more: number;
       if (sessionStorage.getItem(k)) return;
       sessionStorage.setItem(k, '1');
     } catch { /* private mode: count every view */ }
-    onTrack('cta_view', kind);
+    onTrack('cta_view', { offer: kind });
   }, [kind, onTrack]);
   return (
     <section className="zl-offer" aria-label={o.title(more)}>
@@ -57,7 +59,7 @@ function OfferCard({ kind, more, onOpen, onTrack }: { kind: Offer; more: number;
         <h2>{o.title(more)}</h2>
         <p>{o.text(more)}</p>
         <a className="zl-offer-cta" href={o.url} target="_blank" rel="noopener"
-          onClick={(e) => { onTrack('cta_click', kind); e.preventDefault(); onOpen(o.url); }}>{o.cta} →</a>
+          onClick={(e) => { onTrack('cta_click', { offer: kind }); e.preventDefault(); onOpen(o.url); }}>{o.cta} →</a>
         <div className="zl-offer-note">{o.note}</div>
       </div>
     </section>
@@ -93,10 +95,25 @@ function TelegramLoginButton() {
   return <div ref={ref} className="zl-tg-login" />;
 }
 
-function PickCard({ p, onOpen }: { p: Pick; onOpen: (url: string) => void }) {
+function PickCard({ p, onOpen, onTrack }: { p: Pick; onOpen: (url: string) => void; onTrack: Track }) {
+  const ref = useRef<HTMLElement>(null);
+  // One card_view per card and session: shows how far down people actually scroll.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((es) => {
+      if (!es.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      try { const k = `zl:seen:${p.code}`; if (sessionStorage.getItem(k)) return; sessionStorage.setItem(k, '1'); } catch { /* count anyway */ }
+      onTrack('card_view', { pos: p.pos, code: p.code });
+    }, { threshold: 0.5 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [p.code, p.pos, onTrack]);
+  const open = (where: string) => { onTrack('reel_open', { pos: p.pos, code: p.code, where }); onOpen(p.url); };
   return (
-    <article className="zl-pick">
-      <button type="button" className="zl-cover" onClick={() => onOpen(p.url)} aria-label={`Открыть рилс @${p.author}`}>
+    <article className="zl-pick" ref={ref}>
+      <button type="button" className="zl-cover" onClick={() => open('cover')} aria-label={`Открыть рилс @${p.author}`}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={`/api/zalety/cover/${encodeURIComponent(p.code)}`} alt="" loading="lazy" />
         <span className="zl-x">×{times(p.x)}</span>
@@ -119,13 +136,17 @@ function PickCard({ p, onOpen }: { p: Pick; onOpen: (url: string) => void }) {
             <p>{p.zahod}</p>
           </div>
         )}
-        <button type="button" className="zl-open" onClick={() => onOpen(p.url)}>Смотреть рилс →</button>
+        <button type="button" className="zl-open" onClick={() => open('button')}>Смотреть рилс →</button>
       </div>
     </article>
   );
 }
 
-function RefCard({ refInfo, more, all, onShare }: { refInfo: Ref; more: number; all: boolean; onShare: () => void }) {
+function RefCard({ refInfo, more, all, onShare, onTrack }: { refInfo: Ref; more: number; all: boolean; onShare: () => void; onTrack: Track }) {
+  useEffect(() => {
+    try { if (sessionStorage.getItem('zl:refv')) return; sessionStorage.setItem('zl:refv', '1'); } catch { /* count anyway */ }
+    onTrack('ref_view', { more, all, credited: refInfo.credited });
+  }, [more, all, refInfo.credited, onTrack]);
   if (all) {
     return (
       <div className="zl-ref zl-ref-done">
@@ -170,15 +191,42 @@ function ZaletyInner() {
     return p.toString() ? `?${p}` : '';
   }, []);
 
+  const track: Track = useCallback((ev, meta = {}) => {
+    void fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify({ ev, meta }), keepalive: true }).catch(() => {});
+  }, [headers, qs]);
+
+  // Errors in the page itself: the watcher (/api/cron-zalety-watch) sends them to Sasha.
+  useEffect(() => {
+    let sent = 0;
+    const onErr = (msg: string) => { if (sent++ < 3) track('js_error', { msg: msg.slice(0, 300) }); };
+    const a = (e: ErrorEvent) => onErr(`${e.message} @${e.filename}:${e.lineno}`);
+    const b = (e: PromiseRejectionEvent) => onErr(String((e.reason as Error)?.message || e.reason));
+    window.addEventListener('error', a);
+    window.addEventListener('unhandledrejection', b);
+    return () => { window.removeEventListener('error', a); window.removeEventListener('unhandledrejection', b); };
+  }, [track]);
+
   const apply = useCallback(async (res: Response) => {
     const d = await res.json().catch(() => ({}));
     if (d.channel) setChannel(String(d.channel));
     if (res.status === 401) { setState('guest'); return; }
-    if (res.status === 403) { setState(d.code === 'subscribe' ? 'subscribe' : 'closed'); return; }
-    if (!res.ok) { setMsg(d.error || 'Не получилось. Обнови страницу.'); if (!data) setState('broken'); return; }
+    if (res.status === 403) { if (d.code === 'subscribe') track('sub_screen'); setState(d.code === 'subscribe' ? 'subscribe' : 'closed'); return; }
+    if (!res.ok) {
+      if (res.status >= 500) track('api_error', { status: res.status, msg: String(d.error || '') });
+      setMsg(d.error || 'Не получилось. Обнови страницу.'); if (!data) setState('broken'); return;
+    }
+    // One «open» per session for people with a niche; src = where they came from (?src=pn — the Monday message).
+    if ((d as Data).choice?.niche) {
+      try {
+        if (!sessionStorage.getItem('zl:open')) {
+          sessionStorage.setItem('zl:open', '1');
+          track('open', { src: new URLSearchParams(window.location.search).get('src') || '', all: !!(d as Data).all, paid: !!(d as Data).paid });
+        }
+      } catch { /* noop */ }
+    }
     setData(d as Data);
     setState('ok');
-  }, [data]);
+  }, [data, track]);
 
   const load = useCallback(async (extra: Record<string, string> = {}) => {
     const res = await fetch(`/api/cabinet/zalety${qs(extra)}`, { headers: headers(), credentials: 'same-origin', cache: 'no-store' });
@@ -193,7 +241,7 @@ function ZaletyInner() {
       tgRef.current = tg;
       if (tg) { try { tg.ready(); tg.expand(); } catch { /* noop */ } }
       { const raw = (tg as unknown as { initData?: unknown } | null)?.initData; initData.current = typeof raw === 'string' ? raw : ''; }
-      try { await load(); } catch { if (!stop) setState('guest'); }
+      try { await load(); } catch (e) { track('api_error', { status: 0, msg: String((e as Error)?.message || e) }); if (!stop) setState('guest'); }
     })();
     return () => { stop = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -208,20 +256,18 @@ function ZaletyInner() {
         if (body.niche) { setPicking(false); setOther(false); window.scrollTo({ top: 0 }); }
         if (body.custom) { setSaved(true); setCustom(''); }
       }
-    } catch {
+    } catch (e) {
+      track('api_error', { status: 0, msg: String((e as Error)?.message || e) });
       setMsg('Нет связи. Попробуй ещё раз.');
     } finally {
       setBusy(false);
     }
   }
 
-  const track = useCallback((ev: 'cta_view' | 'cta_click', offer: Offer) => {
-    void fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify({ ev, offer }), keepalive: true }).catch(() => {});
-  }, [headers, qs]);
-
   function share() {
     const link = data?.ref?.link;
     if (!link) return;
+    track('ref_share', { all: !!data?.all });
     const text = 'Каждый понедельник 3 рилса, которые залетели в твоей нише, и какой заход взять себе. Бесплатно';
     const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
     const tg = tgRef.current as (TelegramWebAppLike & { openTelegramLink?: (u: string) => void }) | null;
@@ -277,7 +323,7 @@ function ZaletyInner() {
             const tg = tgRef.current as (TelegramWebAppLike & { openTelegramLink?: (u: string) => void }) | null;
             if (tg?.openTelegramLink) tg.openTelegramLink(channel); else window.open(channel, '_blank', 'noopener');
           }}>Подписаться на канал</button>
-          <button type="button" className="zl-ghost" onClick={() => { void load({ checked: '1' }); }}>Я подписался</button>
+          <button type="button" className="zl-ghost" onClick={() => { track('sub_retry'); void load({ checked: '1' }); }}>Я подписался</button>
         </div>
       )}
 
@@ -326,7 +372,10 @@ function ZaletyInner() {
               <div className="zl-niche-label">Твоя ниша</div>
               <div className="zl-niche-name">{choice.title}</div>
             </div>
-            <button type="button" className="zl-change" onClick={() => { setPicking(true); setMsg(null); }}>Сменить</button>
+            <button type="button" className="zl-change" onClick={() => {
+              setPicking(true); setMsg(null);
+              track(data.choice?.nextChange && !data.paid ? 'niche_blocked' : 'picker', { first: false });
+            }}>Сменить</button>
           </div>
           {data.paid && data.weeks.length > 1 && (
             <div className="zl-full">
@@ -334,7 +383,7 @@ function ZaletyInner() {
               <div className="zl-weeks">
                 {data.weeks.map((w) => (
                   <button key={w} type="button" className={`zl-wk${w === data.week ? ' zl-wk-on' : ''}`}
-                    onClick={() => { void load(w === latest ? {} : { week: w }); }}>
+                    onClick={() => { track('week_switch', { week: w }); void load(w === latest ? {} : { week: w }); }}>
                     {ddmm(w)}
                   </button>
                 ))}
@@ -345,9 +394,9 @@ function ZaletyInner() {
           {data.picks.length === 0 ? (
             <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
-            data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} />)
+            data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} />)
           )}
-          {data.ref && (data.more > 0 || data.all) && <RefCard refInfo={data.ref} more={data.more} all={data.all} onShare={share} />}
+          {data.ref && (data.more > 0 || data.all) && <RefCard refInfo={data.ref} more={data.more} all={data.all} onShare={share} onTrack={track} />}
           {data.offer && <OfferCard kind={data.offer} more={data.more} onOpen={openLink} onTrack={track} />}
         </>
       )}

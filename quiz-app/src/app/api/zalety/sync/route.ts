@@ -6,6 +6,7 @@
 
 import { actorForKey, keyFromRequest } from '@/lib/studio/keys';
 import { syncZalety, ZaletyError, type SyncBody } from '@/lib/zalety/store';
+import { logZ } from '@/lib/zalety/track';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -20,8 +21,12 @@ export async function POST(request: Request) {
   try {
     return Response.json({ ok: true, ...(await syncZalety(body)) });
   } catch (e) {
-    if (e instanceof ZaletyError) return Response.json({ error: e.message }, { status: 400 });
+    if (e instanceof ZaletyError) {
+      await logZ(null, 'server_error', { where: 'sync', msg: e.message });
+      return Response.json({ error: e.message }, { status: 400 });
+    }
     console.error('[zalety sync]', e instanceof Error ? e.message : e);
+    await logZ(null, 'server_error', { where: 'sync', msg: String((e as Error)?.message || e) });
     return Response.json({ error: 'внутренняя ошибка' }, { status: 500 });
   }
 }

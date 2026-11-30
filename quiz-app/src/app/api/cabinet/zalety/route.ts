@@ -3,7 +3,7 @@ import { verifiedViewer } from '@/lib/reels/store';
 import { tiersForTelegram } from '@/lib/kb/tier';
 import { isChannelMember, UNIQ_CHANNEL_URL } from '@/lib/uniq/channel';
 import { uniqPaid, UNIQ_ADMINS } from '@/lib/uniq/access';
-import { prisma } from '@/lib/prisma';
+import { logZ, UI_EVENTS } from '@/lib/zalety/track';
 import { sendBotMessage } from '@/lib/telegram';
 import {
   countOpen, creditZaletyFriend, FREE_PICKS, getChoice, latestWeek, listNiches, picksFor, saveChoice, weeksFor,
@@ -96,6 +96,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(out, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     console.error('[zalety] load failed:', err);
+    await logZ(v.id, 'server_error', { where: 'load', msg: String((err as Error)?.message || err) });
     return fail(500, 'server_error', 'Не получилось загрузить. Обнови страницу.');
   }
 }
@@ -103,16 +104,13 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const v = await gate(request);
   if (v instanceof NextResponse) return v;
-  const body = (await request.json().catch(() => ({}))) as { niche?: unknown; custom?: unknown; ev?: unknown; offer?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { niche?: unknown; custom?: unknown; ev?: unknown; offer?: unknown; meta?: unknown };
 
-  // Offer analytics: {ev: 'cta_view' | 'cta_click', offer}. The page sends a view once per session.
+  // UI events from the page: {ev, meta}. Unknown events are dropped.
   if (typeof body.ev === 'string') {
-    const ev = body.ev === 'cta_click' ? 'cta_click' : body.ev === 'cta_view' ? 'cta_view' : null;
-    const offer = typeof body.offer === 'string' && (OFFERS as readonly string[]).includes(body.offer) ? body.offer : null;
-    if (!ev || !offer) return fail(400, 'bad', 'нет события');
-    try {
-      await prisma.event.create({ data: { type: `zalety_${ev}`, source: 'zalety', telegramId: BigInt(v.id), metadata: { offer } } });
-    } catch (err) { console.error('[zalety] event failed:', err); }
+    if (!(UI_EVENTS as readonly string[]).includes(body.ev)) return fail(400, 'bad', 'нет события');
+    const meta = body.meta && typeof body.meta === 'object' ? body.meta : { offer: body.offer };
+    await logZ(v.id, body.ev, meta);
     return NextResponse.json({ ok: true });
   }
 
@@ -120,11 +118,15 @@ export async function POST(request: NextRequest) {
   const custom = typeof body.custom === 'string' ? body.custom : null;
   if (!niche && !custom?.trim()) return fail(400, 'empty', 'Выбери нишу или напиши свою.');
   try {
+    const before = niche ? await getChoice(v.id) : null;
     await saveChoice(v.id, niche, custom, v.paid);
+    if (niche && before?.niche !== niche) await logZ(v.id, before?.niche ? 'niche_change' : 'niche_pick', { niche, from: before?.niche ?? '' });
+    if (custom?.trim()) await logZ(v.id, 'custom_niche', { text: custom.trim() });
     // A friend counts once they picked a niche (the gate already checked the channel).
     if (niche) {
       const referrer = await creditZaletyFriend(v.id).catch(() => null);
       if (referrer) {
+        await logZ(v.id, 'ref_credited', { referrer: String(referrer) });
         await sendBotMessage(referrer, 'Друг засчитан: в «Залётах ниши» у тебя открылись все залёты твоей ниши, а не только 3.',
           { inline_keyboard: [[{ text: 'Открыть залёты', web_app: { url: 'https://world.thesashatoyz.com/zalety' } }]] }, null).catch(() => {});
       }
@@ -133,6 +135,7 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     if (err instanceof ZaletyError) return fail(400, 'bad', err.message);
     console.error('[zalety] save failed:', err);
+    await logZ(v.id, 'server_error', { where: 'save', msg: String((err as Error)?.message || err) });
     return fail(500, 'server_error', 'Не получилось сохранить. Попробуй ещё раз.');
   }
 }

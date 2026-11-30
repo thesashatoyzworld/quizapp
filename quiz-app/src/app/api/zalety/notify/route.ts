@@ -7,6 +7,7 @@
 import { actorForKey, keyFromRequest } from '@/lib/studio/keys';
 import { sendBotMessage } from '@/lib/telegram';
 import { latestWeek, markNotified, toNotify } from '@/lib/zalety/store';
+import { logZ } from '@/lib/zalety/track';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -49,5 +50,7 @@ export async function POST(request: Request) {
     await sleep(40); // well under Telegram's 30 messages a second
   }
   const left = (await toNotify(week, BATCH)).length;
+  await logZ(null, 'notify', { week, sent, blocked, failed, left });
+  if (failed > 0) await logZ(null, 'server_error', { where: 'notify', msg: `не ушло ${failed} сообщений` });
   return Response.json({ ok: true, week, sent, blocked, failed, left });
 }
