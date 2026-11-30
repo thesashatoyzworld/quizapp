@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS zalety_choice (
   last_open_at   TIMESTAMP(3)
 );
 CREATE INDEX IF NOT EXISTS zalety_choice_niche ON zalety_choice (niche);
+-- When the niche was last set: without a tariff it can change once in NICHE_LOCK_DAYS.
+ALTER TABLE zalety_choice ADD COLUMN IF NOT EXISTS niche_at TIMESTAMP(3);
 
 -- Referral: a friend who came by /start zl_<id>, follows the channel and picked a niche is credited;
 -- one credited friend opens every on-topic reel of the referrer's niche (not just the top 3).

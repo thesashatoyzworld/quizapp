@@ -15,7 +15,7 @@ type Pick = { pos: number; code: string; author: string; url: string; plays: num
 type Offer = 'potok' | '360';
 type Ref = { link: string; invited: number; credited: number };
 type Data = {
-  niches: Niche[]; choice: { niche: string | null; custom: string | null } | null;
+  niches: Niche[]; choice: { niche: string | null; custom: string | null; nextChange: string | null } | null;
   view: string | null; week: string | null; weeks: string[]; picks: Pick[];
   more: number; paid: boolean; all: boolean; ref: Ref | null; offer: Offer | null;
 };
@@ -286,10 +286,12 @@ function ZaletyInner() {
       {showPicker && data && (
         <section className="zl-card">
           <div className="zl-title">{choice ? 'Сменить нишу' : 'Какая у тебя ниша?'}</div>
-          <p className="zl-p">Выбери один раз, дальше залёты будут приходить по ней.</p>
+          <p className="zl-p">{choice && data.choice?.nextChange && !data.paid
+            ? `Сменить нишу можно будет ${ddmm(data.choice.nextChange)}. Пока остаётся «${choice.title}».`
+            : 'Выбери один раз, дальше залёты будут приходить по ней. Менять можно раз в 30 дней.'}</p>
           <div className="zl-chips">
             {data.niches.map((n) => (
-              <button key={n.id} type="button" disabled={busy}
+              <button key={n.id} type="button" disabled={busy || (!!choice && !!data.choice?.nextChange && !data.paid && n.id !== choice.id)}
                 className={`zl-chip${choice?.id === n.id ? ' zl-chip-on' : ''}`}
                 onClick={() => { void save({ niche: n.id }); }}>
                 {n.title}

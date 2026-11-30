@@ -120,7 +120,7 @@ export async function POST(request: NextRequest) {
   const custom = typeof body.custom === 'string' ? body.custom : null;
   if (!niche && !custom?.trim()) return fail(400, 'empty', 'Выбери нишу или напиши свою.');
   try {
-    await saveChoice(v.id, niche, custom);
+    await saveChoice(v.id, niche, custom, v.paid);
     // A friend counts once they picked a niche (the gate already checked the channel).
     if (niche) {
       const referrer = await creditZaletyFriend(v.id).catch(() => null);

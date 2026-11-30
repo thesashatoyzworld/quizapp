@@ -19,7 +19,10 @@ export type Pick = {
   why: string;
   zahod: string;
 };
-export type Choice = { niche: string | null; custom: string | null };
+export type Choice = { niche: string | null; custom: string | null; nextChange: string | null };
+
+/** Without a tariff the niche can change once in this many days, or the free top-3 of every niche is a click away. */
+export const NICHE_LOCK_DAYS = 30;
 
 const ID = /^[a-z0-9_-]{1,40}$/;
 const CODE = /^[A-Za-z0-9_-]{5,40}$/;
@@ -119,8 +122,11 @@ export async function weeksFor(niche: string, limit = 12): Promise<string[]> {
 }
 
 export async function getChoice(telegramId: number): Promise<Choice | null> {
-  const r = await prisma.$queryRaw<Choice[]>`SELECT niche, custom FROM zalety_choice WHERE telegram_id = ${BigInt(telegramId)}`;
-  return r[0] ?? null;
+  const r = await prisma.$queryRaw<{ niche: string | null; custom: string | null; niche_at: Date | null }[]>`
+    SELECT niche, custom, niche_at FROM zalety_choice WHERE telegram_id = ${BigInt(telegramId)}`;
+  if (!r[0]) return null;
+  const next = r[0].niche && r[0].niche_at ? new Date(r[0].niche_at.getTime() + NICHE_LOCK_DAYS * 86400e3) : null;
+  return { niche: r[0].niche, custom: r[0].custom, nextChange: next && next > new Date() ? next.toISOString().slice(0, 10) : null };
 }
 
 /** Counts an open of the page (people who stop opening are the signal the feed is not useful). */
@@ -129,16 +135,22 @@ export async function countOpen(telegramId: number) {
 }
 
 /** Saves the niche (must be a known one) and/or the free-text «моей ниши нет». */
-export async function saveChoice(telegramId: number, niche: string | null, custom: string | null) {
+export async function saveChoice(telegramId: number, niche: string | null, custom: string | null, unlimited = false) {
   if (niche !== null) {
     const known = (await listNiches()).some((n) => n.id === niche);
     if (!known) throw new ZaletyError('Такой ниши нет. Обнови страницу.');
+    const now = await getChoice(telegramId);
+    if (!unlimited && now?.niche && now.niche !== niche && now.nextChange) {
+      const [y, m, d] = now.nextChange.split('-');
+      throw new ZaletyError(`Нишу можно менять раз в ${NICHE_LOCK_DAYS} дней. Следующая смена ${d}.${m}.${y}.`);
+    }
   }
   const c = custom === null ? null : custom.trim().slice(0, 120) || null;
   const id = BigInt(telegramId);
   await prisma.$executeRaw`
-    INSERT INTO zalety_choice (telegram_id, niche, custom) VALUES (${id}, ${niche}, ${c})
+    INSERT INTO zalety_choice (telegram_id, niche, custom, niche_at) VALUES (${id}, ${niche}, ${c}, ${niche ? new Date() : null})
     ON CONFLICT (telegram_id) DO UPDATE SET
+      niche_at = CASE WHEN EXCLUDED.niche IS NOT NULL AND EXCLUDED.niche IS DISTINCT FROM zalety_choice.niche THEN NOW() ELSE zalety_choice.niche_at END,
       niche = COALESCE(EXCLUDED.niche, zalety_choice.niche),
       custom = COALESCE(EXCLUDED.custom, zalety_choice.custom),
       updated_at = NOW()`;
