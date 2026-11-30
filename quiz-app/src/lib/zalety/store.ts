@@ -24,7 +24,8 @@ export type Choice = { niche: string | null; custom: string | null };
 const ID = /^[a-z0-9_-]{1,40}$/;
 const CODE = /^[A-Za-z0-9_-]{5,40}$/;
 const WEEK = /^\d{4}-\d{2}-\d{2}$/;
-export const MAX_PICKS = 3;
+export const MAX_PICKS = 12;   // every on-topic reel of the week; the free view shows FREE_PICKS
+export const FREE_PICKS = 3;
 const MAX_COVER = 400_000;
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -102,6 +103,13 @@ export async function picksFor(niche: string, week: string): Promise<Pick[]> {
     SELECT pos, code, author, url, plays, median, x, posted, why, zahod
     FROM zalety_picks WHERE week = ${week} AND niche = ${niche} ORDER BY pos`;
   return rows.map((r) => ({ ...r, x: Number(r.x) }));
+}
+
+/** Weeks that have picks for this niche, newest first (the archive of the full access). */
+export async function weeksFor(niche: string, limit = 12): Promise<string[]> {
+  const r = await prisma.$queryRaw<{ week: string }[]>`
+    SELECT DISTINCT week FROM zalety_picks WHERE niche = ${niche} ORDER BY week DESC LIMIT ${limit}`;
+  return r.map((x) => x.week);
 }
 
 export async function getChoice(telegramId: number): Promise<Choice | null> {

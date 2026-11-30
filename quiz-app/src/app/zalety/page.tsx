@@ -12,7 +12,64 @@ const BOT_URL = 'https://t.me/testtoyzbot';
 
 type Niche = { id: string; title: string };
 type Pick = { pos: number; code: string; author: string; url: string; plays: number; median: number; x: number; posted: string | null; why: string; zahod: string };
-type Data = { niches: Niche[]; choice: { niche: string | null; custom: string | null } | null; week: string | null; picks: Pick[] };
+type Offer = 'potok' | '360' | 'full';
+type Data = {
+  niches: Niche[]; choice: { niche: string | null; custom: string | null } | null;
+  view: string | null; week: string | null; weeks: string[]; picks: Pick[];
+  more: number; paid: boolean; offer: Offer | null;
+};
+
+// A/B offer under the free top-3. One per person (the cabinet picks it by id); utm_medium tells them apart.
+const OFFERS: Record<Offer, { file: string; title: (more: number) => string; text: (more: number) => string; cta: string; note: string; url: string }> = {
+  potok: {
+    file: 'поток_спроса.exe',
+    title: () => 'Заход есть. Теперь налей в него свой смысл',
+    text: () => 'В «Потоке Спроса» показываю, как брать заход, который уже залетел в твоей нише, и превращать его в свой рилс, а не в копию.',
+    cta: 'Забрать «Поток Спроса»',
+    note: 'сначала видео на 6 минут, потом решаешь',
+    url: 'https://thesashatoyz.com/potok-sprosa?utm_source=kabinet&utm_medium=zalety_a&utm_campaign=potok',
+  },
+  '360': {
+    file: 'личный_бренд_360.exe',
+    title: () => 'Личный бренд на 360',
+    text: () => 'Выведем твой контент, продукт и продажи на новый уровень. Через 3 месяца есть результат под твой запрос или вернём деньги.',
+    cta: 'Встать в лист ожидания',
+    note: 'набор откроется в январе',
+    url: 'https://thesashatoyz.com/360?from=zalety-b&utm_source=kabinet&utm_medium=zalety_b&utm_campaign=360',
+  },
+  full: {
+    file: 'залёты_полный_доступ.exe',
+    title: (more) => (more > 0 ? `В твоей нише на этой неделе ещё ${more} ${plural(more, 'залёт', 'залёта', 'залётов')}` : 'Все ниши и архив залётов'),
+    text: () => 'Полный доступ: все залёты по теме каждую неделю, любая из ниш и архив прошлых недель. Входит в «Личный бренд на 360».',
+    cta: 'Открыть полный доступ',
+    note: 'набор в 360 откроется в январе',
+    url: 'https://thesashatoyz.com/360?from=zalety-c&utm_source=kabinet&utm_medium=zalety_c&utm_campaign=360',
+  },
+};
+
+function OfferCard({ kind, more, onOpen, onTrack }: { kind: Offer; more: number; onOpen: (url: string) => void; onTrack: (ev: 'cta_view' | 'cta_click', offer: Offer) => void }) {
+  const o = OFFERS[kind];
+  useEffect(() => {
+    try {
+      const k = `zl:view:${kind}`;
+      if (sessionStorage.getItem(k)) return;
+      sessionStorage.setItem(k, '1');
+    } catch { /* private mode: count every view */ }
+    onTrack('cta_view', kind);
+  }, [kind, onTrack]);
+  return (
+    <section className="zl-offer" aria-label={o.title(more)}>
+      <div className="zl-offer-bar"><span>{o.file}</span><i aria-hidden="true">_ □ ✕</i></div>
+      <div className="zl-offer-body">
+        <h2>{o.title(more)}</h2>
+        <p>{o.text(more)}</p>
+        <a className="zl-offer-cta" href={o.url} target="_blank" rel="noopener"
+          onClick={(e) => { onTrack('cta_click', kind); e.preventDefault(); onOpen(o.url); }}>{o.cta} →</a>
+        <div className="zl-offer-note">{o.note}</div>
+      </div>
+    </section>
+  );
+}
 
 const plural = (n: number, one: string, few: string, many: string) => {
   const a = n % 10, b = n % 100;
@@ -96,6 +153,8 @@ function ZaletyInner() {
   const qs = useCallback((extra: Record<string, string> = {}) => {
     const p = new URLSearchParams(extra);
     if (previewAs()) p.set('as', 'free');
+    // ?cta=potok|360|full on the page URL forces an offer (Sasha's check, campaign links).
+    try { const c = new URLSearchParams(window.location.search).get('cta'); if (c) p.set('cta', c); } catch { /* noop */ }
     return p.toString() ? `?${p}` : '';
   }, []);
 
@@ -144,6 +203,10 @@ function ZaletyInner() {
     }
   }
 
+  const track = useCallback((ev: 'cta_view' | 'cta_click', offer: Offer) => {
+    void fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify({ ev, offer }), keepalive: true }).catch(() => {});
+  }, [headers, qs]);
+
   function openLink(url: string) {
     const tg = tgRef.current;
     if (tg?.openLink) tg.openLink(url);
@@ -151,6 +214,8 @@ function ZaletyInner() {
   }
 
   const choice = data?.choice?.niche ? data.niches.find((n) => n.id === data.choice?.niche) ?? null : null;
+  const shown = data?.view ? data.niches.find((n) => n.id === data.view) ?? choice : choice;
+  const latest = data?.weeks?.[0] ?? data?.week ?? null;
   const showPicker = state === 'ok' && data && (!choice || picking);
 
   return (
@@ -235,17 +300,37 @@ function ZaletyInner() {
         <>
           <div className="zl-niche">
             <div>
-              <div className="zl-niche-label">Твоя ниша</div>
-              <div className="zl-niche-name">{choice.title}</div>
+              <div className="zl-niche-label">{shown && shown.id !== choice.id ? 'Смотришь нишу' : 'Твоя ниша'}</div>
+              <div className="zl-niche-name">{shown?.title ?? choice.title}</div>
             </div>
             <button type="button" className="zl-change" onClick={() => { setPicking(true); setMsg(null); }}>Сменить</button>
           </div>
-          {data.week && <div className="zl-week">Залёты недели от {ddmm(data.week)}. Следующие в понедельник.</div>}
+          {data.paid && (
+            <div className="zl-full">
+              <label className="zl-full-label" htmlFor="zl-niche-sel">Полный доступ: любая ниша и архив</label>
+              <select id="zl-niche-sel" className="zl-select" value={data.view ?? ''}
+                onChange={(e) => { void load(e.target.value === choice.id ? {} : { niche: e.target.value }); }}>
+                {data.niches.map((n) => <option key={n.id} value={n.id}>{n.title}{n.id === choice.id ? ' (твоя)' : ''}</option>)}
+              </select>
+              {data.weeks.length > 1 && (
+                <div className="zl-weeks">
+                  {data.weeks.map((w) => (
+                    <button key={w} type="button" className={`zl-wk${w === data.week ? ' zl-wk-on' : ''}`}
+                      onClick={() => { void load({ ...(data.view && data.view !== choice.id ? { niche: data.view } : {}), ...(w === latest ? {} : { week: w }) }); }}>
+                      {ddmm(w)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {data.week && <div className="zl-week">Залёты недели от {ddmm(data.week)}{data.week === latest ? '. Следующие в понедельник.' : '.'}</div>}
           {data.picks.length === 0 ? (
-            <div className="zl-card"><p className="zl-p">На этой неделе по твоей нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
+            <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
             data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} />)
           )}
+          {data.offer && <OfferCard kind={data.offer} more={data.more} onOpen={openLink} onTrack={track} />}
         </>
       )}
 
@@ -343,6 +428,33 @@ function ZaletyInner() {
           margin-top: 14px; width: 100%; min-height: 46px; border-radius: 12px; cursor: pointer;
           background: none; border: 1px solid var(--zl-line); font-family: inherit; font-weight: 700; font-size: 14.5px; color: var(--zl-text);
         }
+
+        .zl-full { background: var(--zl-surface); border: 1px solid var(--zl-line); border-radius: 18px; padding: 14px 16px; margin-bottom: 10px; }
+        .zl-full-label { display: block; font-size: 12px; font-weight: 700; color: var(--zl-muted); margin-bottom: 8px; }
+        .zl-select {
+          width: 100%; min-height: 46px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--zl-line);
+          font-family: inherit; font-size: 16px; font-weight: 600; color: var(--zl-text); background: var(--zl-bg);
+        }
+        .zl-weeks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+        .zl-wk {
+          min-height: 38px; padding: 0 12px; border-radius: 999px; cursor: pointer; font-family: inherit; font-weight: 700;
+          font-size: 13.5px; background: var(--zl-bg); border: 1px solid var(--zl-line); color: var(--zl-text); font-variant-numeric: tabular-nums;
+        }
+        .zl-wk-on { background: var(--zl-text); border-color: var(--zl-text); color: oklch(0.97 0.006 75); }
+
+        .zl-offer { margin: 22px 0 12px; border: 1.5px solid var(--zl-text); border-radius: 14px; overflow: hidden; background: var(--zl-accent-soft); box-shadow: 4px 4px 0 var(--zl-text); }
+        .zl-offer-bar { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; background: var(--zl-text); color: oklch(0.95 0.01 75); font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; }
+        .zl-offer-bar i { font-style: normal; opacity: .7; letter-spacing: 0.15em; }
+        .zl-offer-body { padding: 16px 16px 14px; }
+        .zl-offer h2 { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 21px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 8px; text-wrap: balance; }
+        .zl-offer p { margin: 0 0 14px; font-size: 14.5px; line-height: 1.5; text-wrap: pretty; }
+        .zl-offer-cta {
+          display: flex; align-items: center; justify-content: center; min-height: 52px; border-radius: 12px;
+          background: var(--zl-accent); color: oklch(0.99 0.005 75); text-decoration: none;
+          font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 16px;
+        }
+        .zl-offer-cta:active { transform: translateY(1px); }
+        .zl-offer-note { margin-top: 8px; text-align: center; font-size: 12.5px; font-weight: 600; color: var(--zl-muted); }
 
         .zl-state { text-align: center; padding: 48px 0; color: var(--zl-muted); }
         .zl-spinner { width: 28px; height: 28px; margin: 0 auto 12px; border-radius: 50%; border: 3px solid var(--zl-line); border-top-color: var(--zl-accent); animation: zl-spin 0.8s linear infinite; }
