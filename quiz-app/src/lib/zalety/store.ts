@@ -33,7 +33,7 @@ const int = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.
 
 export type SyncBody = {
   week: string;
-  niches: { id: string; title: string; picks: Array<Record<string, unknown>> }[];
+  niches?: { id: string; title: string; picks: Array<Record<string, unknown>> }[];
   covers?: Record<string, string>; // code → base64 jpeg
 };
 
@@ -41,6 +41,8 @@ export type SyncBody = {
 export async function syncZalety(body: SyncBody) {
   const week = str(body?.week, 10);
   if (!WEEK.test(week)) throw new ZaletyError('week: нужна дата YYYY-MM-DD');
+  // Covers-only call: the bank sends covers in batches after the picks (Vercel caps a request at 4.5 MB).
+  if (!body.niches && body.covers) return { week, covers: await saveCovers(body.covers) };
   if (!Array.isArray(body.niches) || body.niches.length === 0) throw new ZaletyError('niches: пусто');
 
   const niches: Niche[] = [];
@@ -62,12 +64,6 @@ export async function syncZalety(body: SyncBody) {
     });
   }
 
-  const covers: { code: string; jpeg: Buffer }[] = [];
-  for (const [code, b64] of Object.entries(body.covers || {})) {
-    if (!CODE.test(code) || typeof b64 !== 'string') continue;
-    const jpeg = Buffer.from(b64, 'base64');
-    if (jpeg.length > 0 && jpeg.length <= MAX_COVER) covers.push({ code, jpeg });
-  }
 
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`DELETE FROM zalety_niches`;
@@ -79,13 +75,23 @@ export async function syncZalety(body: SyncBody) {
       await tx.$executeRaw`INSERT INTO zalety_picks (week, niche, pos, code, author, url, plays, median, x, posted, why, zahod)
         VALUES (${week}, ${p.niche}, ${p.pos}, ${p.code}, ${p.author}, ${p.url}, ${p.plays}, ${p.median}, ${p.x}, ${p.posted}, ${p.why}, ${p.zahod})`;
     }
-    for (const c of covers) {
-      await tx.$executeRaw`INSERT INTO zalety_covers (code, jpeg) VALUES (${c.code}, ${c.jpeg}) ON CONFLICT (code) DO UPDATE SET jpeg = EXCLUDED.jpeg`;
-    }
   }, { timeout: 30_000 });
+  const covers = await saveCovers(body.covers || {});
 
   const people = await prisma.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*)::bigint AS n FROM zalety_choice WHERE niche IS NOT NULL`;
-  return { week, niches: niches.length, picks: picks.length, covers: covers.length, people: Number(people[0]?.n ?? 0) };
+  return { week, niches: niches.length, picks: picks.length, covers, people: Number(people[0]?.n ?? 0) };
+}
+
+async function saveCovers(raw: Record<string, string>): Promise<number> {
+  let n = 0;
+  for (const [code, b64] of Object.entries(raw || {})) {
+    if (!CODE.test(code) || typeof b64 !== 'string') continue;
+    const jpeg = Buffer.from(b64, 'base64');
+    if (jpeg.length === 0 || jpeg.length > MAX_COVER) continue;
+    await prisma.$executeRaw`INSERT INTO zalety_covers (code, jpeg) VALUES (${code}, ${jpeg}) ON CONFLICT (code) DO UPDATE SET jpeg = EXCLUDED.jpeg`;
+    n++;
+  }
+  return n;
 }
 
 export async function listNiches(): Promise<Niche[]> {
