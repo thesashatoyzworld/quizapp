@@ -4,14 +4,12 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { waitForTelegramWebApp, type TelegramWebAppLike } from '@/lib/telegram-ready';
 import { previewAs } from '@/lib/uniq/preview';
 import OpenInBrowser from '@/components/OpenInBrowser';
-import Script from 'next/script';
 
 // «Залёты ниши»: pick a niche once, every Monday the 3 reels that took off in it, with why and
 // which hook to take. Data: /api/cabinet/zalety (picks come from the bank of donors).
 
 const BOT_URL = 'https://t.me/testtoyzbot';
-// Microsoft Clarity (session recordings, heatmaps) on this page only. Inputs are masked by Clarity.
-const CLARITY_ID = 'zlp1a0viwg';
+// Microsoft Clarity is loaded for the whole site (components/ClarityTag); this page only adds tags.
 type ClarityFn = (...args: unknown[]) => void;
 
 type Niche = { id: string; title: string };
@@ -334,7 +332,6 @@ function ZaletyInner() {
 
   return (
     <main className="zl-wrap">
-      <Script id="clarity" strategy="afterInteractive">{`(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","${CLARITY_ID}");`}</Script>
       <link rel="preconnect" href="https://fonts.googleapis.com" />
       <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
       <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800;900&family=Manrope:wght@400;500;600;700&subset=cyrillic,latin&display=swap"
