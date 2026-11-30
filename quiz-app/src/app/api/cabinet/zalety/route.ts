@@ -4,8 +4,10 @@ import { tiersForTelegram } from '@/lib/kb/tier';
 import { isChannelMember, UNIQ_CHANNEL_URL } from '@/lib/uniq/channel';
 import { uniqPaid, UNIQ_ADMINS } from '@/lib/uniq/access';
 import { prisma } from '@/lib/prisma';
+import { sendBotMessage } from '@/lib/telegram';
 import {
-  countOpen, FREE_PICKS, getChoice, latestWeek, listNiches, picksFor, saveChoice, weeksFor, ZaletyError,
+  countOpen, creditZaletyFriend, FREE_PICKS, getChoice, latestWeek, listNiches, picksFor, saveChoice, weeksFor,
+  zaletyRefStats, ZaletyError,
 } from '@/lib/zalety/store';
 
 export const runtime = 'nodejs';
@@ -13,15 +15,18 @@ export const dynamic = 'force-dynamic';
 
 // «Залёты ниши» (/zalety), a free lead magnet: pick a niche once, get its 3 hits every Monday.
 //
-//   GET  [?niche=&week=] → { niches, choice, view, week, weeks, picks, more, paid, offer } | { error, code }
-//   POST { niche?: id, custom?: text } → same as GET after saving
+//   GET  [?week=] → { niches, choice, view, week, weeks, picks, more, paid, all, ref, offer } | { error, code }
+//   POST { niche?: id, custom?: text } → same as GET after saving;  { ev, offer } → offer analytics
 //
-// Free (channel subscribers): one niche, the top 3 of the latest week, and one A/B offer below them.
-// Full access (same people as the unlimited Уникализатор: «Новый уровень» tier 2-3, the 360 booking,
-// admins): every on-topic reel of the week, any niche (?niche=) and past weeks (?week=).
+// Free (channel subscribers): their niche, the top 3 of the latest week, one A/B offer below them
+// («Поток Спроса» / 360 waitlist). One credited friend (zl_<id> link → channel → picked a niche)
+// opens every on-topic reel of their niche. Paid (the unlimited Уникализатор people: «Новый уровень»
+// tier 2-3, the 360 booking, admins): every reel plus past weeks (?week=). The hits cost nothing per
+// person (one weekly collection for everyone), so giving them away is the point: offers sell the next
+// step (make your own reel of it), never the list itself.
 // Until ZALETY_OPEN=1 only admins. Identity is signed only (x-tg-init-data or kb_session cookie).
 
-const OFFERS = ['potok', '360', 'full'] as const;
+const OFFERS = ['potok', '360'] as const;
 type Offer = (typeof OFFERS)[number];
 
 const fail = (status: number, code: string, error: string, extra: object = {}) =>
@@ -56,14 +61,14 @@ function pickOffer(v: Viewer, forced: string | null): Offer | null {
   if (v.paid) return null;
   if (forced && (OFFERS as readonly string[]).includes(forced)) return forced as Offer;
   // Already bought «Поток» or the course: offer only the step up.
-  const pool: Offer[] = 'potok' in v.tiers || (v.tiers.uroven ?? 0) >= 1 ? ['360', 'full'] : ['potok', '360', 'full'];
+  const pool: Offer[] = 'potok' in v.tiers || (v.tiers.uroven ?? 0) >= 1 ? ['360'] : ['potok', '360'];
   return pool[v.id % pool.length];
 }
 
 async function view(v: Viewer, q: URLSearchParams) {
-  const [niches, choice, latest] = await Promise.all([listNiches(), getChoice(v.id), latestWeek()]);
-  const asked = q.get('niche');
-  const viewNiche = v.paid && asked && niches.some((n) => n.id === asked) ? asked : choice?.niche ?? null;
+  const [niches, choice, latest, ref] = await Promise.all([listNiches(), getChoice(v.id), latestWeek(), v.paid ? null : zaletyRefStats(v.id)]);
+  const viewNiche = choice?.niche ?? null;
+  const all = v.paid || (ref?.credited ?? 0) > 0;
   let week = latest;
   let weeks: string[] = [];
   if (viewNiche && v.paid) {
@@ -71,12 +76,12 @@ async function view(v: Viewer, q: URLSearchParams) {
     const w = q.get('week');
     if (w && weeks.includes(w)) week = w;
   }
-  const all = viewNiche && week ? await picksFor(viewNiche, week) : [];
-  const picks = v.paid ? all : all.slice(0, FREE_PICKS);
+  const found = viewNiche && week ? await picksFor(viewNiche, week) : [];
+  const picks = all ? found : found.slice(0, FREE_PICKS);
   return {
     niches, choice, view: viewNiche, week, weeks, picks,
-    more: v.paid ? 0 : Math.max(0, all.length - FREE_PICKS),
-    paid: v.paid,
+    more: all ? 0 : Math.max(0, found.length - FREE_PICKS),
+    paid: v.paid, all, ref,
     offer: viewNiche ? pickOffer(v, q.get('cta')) : null,
   };
 }
@@ -87,7 +92,7 @@ export async function GET(request: NextRequest) {
   const q = request.nextUrl.searchParams;
   try {
     const out = await view(v, q);
-    if (out.choice?.niche && !q.get('week') && !q.get('niche')) await countOpen(v.id).catch(() => {});
+    if (out.choice?.niche && !q.get('week')) await countOpen(v.id).catch(() => {});
     return NextResponse.json(out, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     console.error('[zalety] load failed:', err);
@@ -116,6 +121,14 @@ export async function POST(request: NextRequest) {
   if (!niche && !custom?.trim()) return fail(400, 'empty', 'Выбери нишу или напиши свою.');
   try {
     await saveChoice(v.id, niche, custom);
+    // A friend counts once they picked a niche (the gate already checked the channel).
+    if (niche) {
+      const referrer = await creditZaletyFriend(v.id).catch(() => null);
+      if (referrer) {
+        await sendBotMessage(referrer, 'Друг засчитан: в «Залётах ниши» у тебя открылись все залёты твоей ниши, а не только 3.',
+          { inline_keyboard: [[{ text: 'Открыть залёты', web_app: { url: 'https://world.thesashatoyz.com/zalety' } }]] }, null).catch(() => {});
+      }
+    }
     return NextResponse.json(await view(v, new URLSearchParams()), { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     if (err instanceof ZaletyError) return fail(400, 'bad', err.message);

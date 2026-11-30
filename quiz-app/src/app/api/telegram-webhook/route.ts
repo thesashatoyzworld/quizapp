@@ -12,6 +12,7 @@ import { STATUS_LABEL, type LeadStatus } from '@/content/lead-status';
 import { prisma } from '@/lib/prisma';
 import { parseWaitlistStart, WAITLIST_CONFIRM_TEXT } from '@/lib/waitlist-bot';
 import { parseRefParam, rememberReferral } from '@/lib/uniq/referral';
+import { parseZaletyRef, rememberZaletyReferral } from '@/lib/zalety/store';
 import { catchForumReply } from '@/lib/forum';
 import { getLeadMagnet, type LeadMagnet } from '@/lib/leadmagnets';
 import { CATALOG, getProductBySlug } from '@/lib/catalog';
@@ -1292,6 +1293,39 @@ export async function POST(request: NextRequest) {
           await sendMessage(chatId, `что-то пошло не так с активацией. напиши сюда — открою доступ вручную.`);
         }
 
+        return NextResponse.json({ ok: true });
+      }
+
+      // Залёты ниши: /start zl или /start zl_<id пригласившего> (реферальная ссылка).
+      // Друг засчитывается позже, когда подпишется на канал и выберет нишу (/api/cabinet/zalety).
+      if (startParam === 'zl' || startParam.startsWith('zl_')) {
+        await prisma.user.upsert({
+          where: { telegramId: BigInt(chatId) },
+          create: { telegramId: BigInt(chatId), username: username || null, firstName: update.message.from?.first_name || null },
+          update: {},
+        });
+        const referrerId = parseZaletyRef(startParam);
+        const src = referrerId ? 'ref' : (startParam.slice(3) || 'direct').slice(0, 32);
+        await prisma.event.create({
+          data: { type: 'zalety_start', source: 'zalety', telegramId: BigInt(chatId), metadata: { src } },
+        }).catch((e) => console.error('[zalety] start source save failed:', e));
+        let fromWho = '';
+        if (referrerId) {
+          try {
+            if (await rememberZaletyReferral(chatId, referrerId)) {
+              const ref = await prisma.user.findUnique({ where: { telegramId: BigInt(referrerId) }, select: { firstName: true, username: true } });
+              fromWho = ref?.firstName || (ref?.username ? `@${ref.username}` : '');
+            }
+          } catch (err) {
+            console.error('[zalety] referral save failed:', err);
+          }
+        }
+        await sendBotMessage(
+          chatId,
+          `${firstName}, привет!${fromWho ? ` Тебя позвал ${fromWho}.` : ''}\n\nЭто «Залёты ниши»: выбираешь свою нишу, и каждый понедельник получаешь 3 рилса, которые в ней залетели. Почему залетели и какой заход взять себе.\n\nОткрывай по кнопке ниже.`,
+          { inline_keyboard: [[{ text: 'Открыть залёты', web_app: { url: 'https://world.thesashatoyz.com/zalety' } }]] },
+          null, // plain text: names may contain <, & or _
+        );
         return NextResponse.json({ ok: true });
       }
 

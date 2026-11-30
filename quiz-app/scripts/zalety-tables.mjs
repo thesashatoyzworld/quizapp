@@ -52,6 +52,16 @@ CREATE TABLE IF NOT EXISTS zalety_choice (
   last_open_at   TIMESTAMP(3)
 );
 CREATE INDEX IF NOT EXISTS zalety_choice_niche ON zalety_choice (niche);
+
+-- Referral: a friend who came by /start zl_<id>, follows the channel and picked a niche is credited;
+-- one credited friend opens every on-topic reel of the referrer's niche (not just the top 3).
+CREATE TABLE IF NOT EXISTS zalety_referrals (
+  friend_id    BIGINT PRIMARY KEY,
+  referrer_id  BIGINT NOT NULL,
+  created_at   TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  credited_at  TIMESTAMP(3)
+);
+CREATE INDEX IF NOT EXISTS zalety_referrals_referrer ON zalety_referrals (referrer_id);
 `;
 
 const client = new pg.Client({ connectionString: process.env.DIRECT_URL || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });

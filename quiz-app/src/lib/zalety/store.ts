@@ -156,3 +156,40 @@ export async function toNotify(week: string, limit: number) {
 export async function markNotified(telegramId: bigint, week: string) {
   await prisma.$executeRaw`UPDATE zalety_choice SET notified_week = ${week} WHERE telegram_id = ${telegramId}`;
 }
+
+// ── Referral ────────────────────────────────────────────────────────────────
+
+export const ZALETY_BOT = 'testtoyzbot';
+export const zaletyRefLink = (telegramId: number) => `https://t.me/${ZALETY_BOT}?start=zl_${telegramId}`;
+
+/** «zl_<id>» from /start → the referrer id, or null for a plain «zl». */
+export function parseZaletyRef(param: string): number | null {
+  const m = /^zl_(\d{3,15})$/.exec(param);
+  return m ? Number(m[1]) : null;
+}
+
+/** First referrer wins; nobody refers themselves; someone who already picked a niche is not new. */
+export async function rememberZaletyReferral(friendId: number, referrerId: number): Promise<boolean> {
+  if (friendId === referrerId) return false;
+  const known = await getChoice(friendId);
+  if (known?.niche) return false;
+  const n = await prisma.$executeRaw`
+    INSERT INTO zalety_referrals (friend_id, referrer_id) VALUES (${BigInt(friendId)}, ${BigInt(referrerId)})
+    ON CONFLICT (friend_id) DO NOTHING`;
+  return n > 0;
+}
+
+/** The friend picked a niche (and passed the channel check): credit whoever brought them. Returns the referrer id. */
+export async function creditZaletyFriend(friendId: number): Promise<number | null> {
+  const r = await prisma.$queryRaw<{ referrer_id: bigint }[]>`
+    UPDATE zalety_referrals SET credited_at = NOW()
+    WHERE friend_id = ${BigInt(friendId)} AND credited_at IS NULL RETURNING referrer_id`;
+  return r[0] ? Number(r[0].referrer_id) : null;
+}
+
+export async function zaletyRefStats(telegramId: number) {
+  const r = await prisma.$queryRaw<{ invited: bigint; credited: bigint }[]>`
+    SELECT COUNT(*)::bigint AS invited, COUNT(credited_at)::bigint AS credited
+    FROM zalety_referrals WHERE referrer_id = ${BigInt(telegramId)}`;
+  return { link: zaletyRefLink(telegramId), invited: Number(r[0]?.invited ?? 0), credited: Number(r[0]?.credited ?? 0) };
+}

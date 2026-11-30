@@ -12,11 +12,12 @@ const BOT_URL = 'https://t.me/testtoyzbot';
 
 type Niche = { id: string; title: string };
 type Pick = { pos: number; code: string; author: string; url: string; plays: number; median: number; x: number; posted: string | null; why: string; zahod: string };
-type Offer = 'potok' | '360' | 'full';
+type Offer = 'potok' | '360';
+type Ref = { link: string; invited: number; credited: number };
 type Data = {
   niches: Niche[]; choice: { niche: string | null; custom: string | null } | null;
   view: string | null; week: string | null; weeks: string[]; picks: Pick[];
-  more: number; paid: boolean; offer: Offer | null;
+  more: number; paid: boolean; all: boolean; ref: Ref | null; offer: Offer | null;
 };
 
 // A/B offer under the free top-3. One per person (the cabinet picks it by id); utm_medium tells them apart.
@@ -36,14 +37,6 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     cta: 'Встать в лист ожидания',
     note: 'напишу лично, когда открою набор',
     url: 'https://thesashatoyz.com/360?from=zalety-b&utm_source=kabinet&utm_medium=zalety_b&utm_campaign=360',
-  },
-  full: {
-    file: 'залёты_полный_доступ.exe',
-    title: (more) => (more > 0 ? `В твоей нише на этой неделе ещё ${more} ${plural(more, 'залёт', 'залёта', 'залётов')}` : 'Все ниши и архив залётов'),
-    text: () => 'Полный доступ: все залёты по теме каждую неделю, любая из ниш и архив прошлых недель. Открывается с бронью «Личного бренда на 360». Запишись в лист ожидания, и я напишу, когда открою бронь.',
-    cta: 'Встать в лист ожидания',
-    note: 'доступ открывается после брони, не после записи',
-    url: 'https://thesashatoyz.com/360?from=zalety-c&utm_source=kabinet&utm_medium=zalety_c&utm_campaign=360',
   },
 };
 
@@ -132,6 +125,25 @@ function PickCard({ p, onOpen }: { p: Pick; onOpen: (url: string) => void }) {
   );
 }
 
+function RefCard({ refInfo, more, all, onShare }: { refInfo: Ref; more: number; all: boolean; onShare: () => void }) {
+  if (all) {
+    return (
+      <div className="zl-ref zl-ref-done">
+        <b>Друг засчитан: тебе открыты все залёты твоей ниши</b>
+        <p>Зови ещё, если хочешь помочь друзьям: ссылка та же.</p>
+        <button type="button" className="zl-ghost" onClick={onShare}>Поделиться ссылкой</button>
+      </div>
+    );
+  }
+  return (
+    <div className="zl-ref">
+      <b>{more > 0 ? `В твоей нише на этой неделе ещё ${more} ${plural(more, 'залёт', 'залёта', 'залётов')}` : 'Открой все залёты своей ниши'}</b>
+      <p>Позови одного друга: как только он подпишется на канал и выберет нишу, тебе откроются все залёты по теме каждую неделю, а не только 3.{refInfo.invited > 0 ? ` Пришли по ссылке: ${refInfo.invited}, ждём, когда выберут нишу.` : ''}</p>
+      <button type="button" className="zl-cta" onClick={onShare}>Позвать друга</button>
+    </div>
+  );
+}
+
 function ZaletyInner() {
   const [state, setState] = useState<'load' | 'guest' | 'closed' | 'subscribe' | 'broken' | 'ok'>('load');
   const [data, setData] = useState<Data | null>(null);
@@ -207,6 +219,16 @@ function ZaletyInner() {
     void fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify({ ev, offer }), keepalive: true }).catch(() => {});
   }, [headers, qs]);
 
+  function share() {
+    const link = data?.ref?.link;
+    if (!link) return;
+    const text = 'Каждый понедельник 3 рилса, которые залетели в твоей нише, и какой заход взять себе. Бесплатно';
+    const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
+    const tg = tgRef.current as (TelegramWebAppLike & { openTelegramLink?: (u: string) => void }) | null;
+    if (tg?.openTelegramLink) tg.openTelegramLink(url);
+    else window.open(url, '_blank', 'noopener');
+  }
+
   function openLink(url: string) {
     const tg = tgRef.current;
     if (tg?.openLink) tg.openLink(url);
@@ -214,7 +236,6 @@ function ZaletyInner() {
   }
 
   const choice = data?.choice?.niche ? data.niches.find((n) => n.id === data.choice?.niche) ?? null : null;
-  const shown = data?.view ? data.niches.find((n) => n.id === data.view) ?? choice : choice;
   const latest = data?.weeks?.[0] ?? data?.week ?? null;
   const showPicker = state === 'ok' && data && (!choice || picking);
 
@@ -300,28 +321,22 @@ function ZaletyInner() {
         <>
           <div className="zl-niche">
             <div>
-              <div className="zl-niche-label">{shown && shown.id !== choice.id ? 'Смотришь нишу' : 'Твоя ниша'}</div>
-              <div className="zl-niche-name">{shown?.title ?? choice.title}</div>
+              <div className="zl-niche-label">Твоя ниша</div>
+              <div className="zl-niche-name">{choice.title}</div>
             </div>
             <button type="button" className="zl-change" onClick={() => { setPicking(true); setMsg(null); }}>Сменить</button>
           </div>
-          {data.paid && (
+          {data.paid && data.weeks.length > 1 && (
             <div className="zl-full">
-              <label className="zl-full-label" htmlFor="zl-niche-sel">Полный доступ: любая ниша и архив</label>
-              <select id="zl-niche-sel" className="zl-select" value={data.view ?? ''}
-                onChange={(e) => { void load(e.target.value === choice.id ? {} : { niche: e.target.value }); }}>
-                {data.niches.map((n) => <option key={n.id} value={n.id}>{n.title}{n.id === choice.id ? ' (твоя)' : ''}</option>)}
-              </select>
-              {data.weeks.length > 1 && (
-                <div className="zl-weeks">
-                  {data.weeks.map((w) => (
-                    <button key={w} type="button" className={`zl-wk${w === data.week ? ' zl-wk-on' : ''}`}
-                      onClick={() => { void load({ ...(data.view && data.view !== choice.id ? { niche: data.view } : {}), ...(w === latest ? {} : { week: w }) }); }}>
-                      {ddmm(w)}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <div className="zl-full-label">Архив недель</div>
+              <div className="zl-weeks">
+                {data.weeks.map((w) => (
+                  <button key={w} type="button" className={`zl-wk${w === data.week ? ' zl-wk-on' : ''}`}
+                    onClick={() => { void load(w === latest ? {} : { week: w }); }}>
+                    {ddmm(w)}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
           {data.week && <div className="zl-week">Залёты недели от {ddmm(data.week)}{data.week === latest ? '. Следующие в понедельник.' : '.'}</div>}
@@ -330,6 +345,7 @@ function ZaletyInner() {
           ) : (
             data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} />)
           )}
+          {data.ref && (data.more > 0 || data.all) && <RefCard refInfo={data.ref} more={data.more} all={data.all} onShare={share} />}
           {data.offer && <OfferCard kind={data.offer} more={data.more} onOpen={openLink} onTrack={track} />}
         </>
       )}
@@ -442,6 +458,11 @@ function ZaletyInner() {
         }
         .zl-wk-on { background: var(--zl-text); border-color: var(--zl-text); color: oklch(0.97 0.006 75); }
 
+        .zl-ref { margin: 18px 0 0; padding: 16px; border-radius: 16px; background: var(--zl-surface); border: 1.5px dashed var(--zl-accent); }
+        .zl-ref b { display: block; font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 17px; line-height: 1.25; text-wrap: balance; }
+        .zl-ref p { margin: 6px 0 0; font-size: 14px; line-height: 1.45; color: var(--zl-muted); text-wrap: pretty; }
+        .zl-ref-done { border-style: solid; border-color: var(--zl-good); background: var(--zl-good-soft); }
+        .zl-ref-done b { color: var(--zl-good); }
         .zl-offer { margin: 22px 0 12px; border: 1.5px solid var(--zl-text); border-radius: 14px; overflow: hidden; background: var(--zl-accent-soft); box-shadow: 4px 4px 0 var(--zl-text); }
         .zl-offer-bar { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; background: var(--zl-text); color: oklch(0.95 0.01 75); font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; }
         .zl-offer-bar i { font-style: normal; opacity: .7; letter-spacing: 0.15em; }
