@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { waitForTelegramWebApp, type TelegramWebAppLike } from '@/lib/telegram-ready';
 import { previewAs } from '@/lib/uniq/preview';
 import OpenInBrowser from '@/components/OpenInBrowser';
@@ -69,7 +69,7 @@ function OfferCard({ kind, onTrack }: { kind: Offer; onTrack: Track }) {
   return (
     <aside className="zl-bar" aria-label={o.bar}>
       <div className="zl-bar-in">
-        <div className="zl-bar-txt"><b>{o.bar}</b><span>{o.barNote.map((n, i) => <i key={n}>{i > 0 ? ' · ' : ''}{n}</i>)}</span></div>
+        <div className="zl-bar-txt"><b>{o.bar}</b><span>{o.barNote.map((n, i) => <Fragment key={n}>{i > 0 ? ' · ' : ''}<i>{n}</i></Fragment>)}</span></div>
         <a className="zl-bar-cta" href={o.url} target="_blank" rel="noopener"
           onClick={(e) => { onTrack('cta_click', { offer: kind }); e.preventDefault(); goInside(o.url); }}>{o.barCta} →</a>
       </div>
