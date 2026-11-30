@@ -8,7 +8,7 @@ const num = (r: N[]) => Number(r[0]?.n ?? 0);
 async function people(ev: string, days: number) {
   return num(await prisma.$queryRaw<N[]>`
     SELECT COUNT(DISTINCT telegram_id)::bigint AS n FROM events
-    WHERE type = 'zalety_ev' AND metadata->>'ev' = ${ev} AND created_at > NOW() - make_interval(days => ${days})`);
+    WHERE type = 'zalety_ev' AND metadata->>'ev' = ${ev} AND created_at > NOW() - (${days}::int * interval '1 day')`);
 }
 
 export async function weekStats(days = 7) {
@@ -17,29 +17,29 @@ export async function weekStats(days = 7) {
 
   const withNiche = num(await prisma.$queryRaw<N[]>`SELECT COUNT(*)::bigint AS n FROM zalety_choice WHERE niche IS NOT NULL`);
   const newNiche = num(await prisma.$queryRaw<N[]>`
-    SELECT COUNT(*)::bigint AS n FROM zalety_choice WHERE niche IS NOT NULL AND chosen_at > NOW() - make_interval(days => ${days})`);
+    SELECT COUNT(*)::bigint AS n FROM zalety_choice WHERE niche IS NOT NULL AND chosen_at > NOW() - (${days}::int * interval '1 day')`);
   const refStarts = num(await prisma.$queryRaw<N[]>`
     SELECT COUNT(DISTINCT telegram_id)::bigint AS n FROM events
-    WHERE type = 'zalety_start' AND metadata->>'src' = 'ref' AND created_at > NOW() - make_interval(days => ${days})`);
+    WHERE type = 'zalety_start' AND metadata->>'src' = 'ref' AND created_at > NOW() - (${days}::int * interval '1 day')`);
   const refCredited = num(await prisma.$queryRaw<N[]>`
-    SELECT COUNT(*)::bigint AS n FROM zalety_referrals WHERE credited_at > NOW() - make_interval(days => ${days})`);
+    SELECT COUNT(*)::bigint AS n FROM zalety_referrals WHERE credited_at > NOW() - (${days}::int * interval '1 day')`);
   const starts = await prisma.$queryRaw<{ src: string; n: bigint }[]>`
     SELECT COALESCE(metadata->>'src', '') AS src, COUNT(DISTINCT telegram_id)::bigint AS n FROM events
-    WHERE type = 'zalety_start' AND created_at > NOW() - make_interval(days => ${days}) GROUP BY 1 ORDER BY 2 DESC`;
+    WHERE type = 'zalety_start' AND created_at > NOW() - (${days}::int * interval '1 day') GROUP BY 1 ORDER BY 2 DESC`;
   const offers = await prisma.$queryRaw<{ offer: string; views: bigint; clicks: bigint }[]>`
     SELECT metadata->>'offer' AS offer,
       COUNT(DISTINCT telegram_id) FILTER (WHERE metadata->>'ev' = 'cta_view')::bigint AS views,
       COUNT(DISTINCT telegram_id) FILTER (WHERE metadata->>'ev' = 'cta_click')::bigint AS clicks
     FROM events WHERE type = 'zalety_ev' AND metadata->>'ev' IN ('cta_view', 'cta_click')
-      AND created_at > NOW() - make_interval(days => ${days})
+      AND created_at > NOW() - (${days}::int * interval '1 day')
     GROUP BY 1 ORDER BY 1`;
   const depth = await prisma.$queryRaw<{ pos: number; n: bigint }[]>`
     SELECT (metadata->>'pos')::int AS pos, COUNT(DISTINCT telegram_id)::bigint AS n FROM events
-    WHERE type = 'zalety_ev' AND metadata->>'ev' = 'card_view' AND created_at > NOW() - make_interval(days => ${days})
+    WHERE type = 'zalety_ev' AND metadata->>'ev' = 'card_view' AND created_at > NOW() - (${days}::int * interval '1 day')
     GROUP BY 1 ORDER BY 1`;
   const opensBySrc = await prisma.$queryRaw<{ src: string; n: bigint }[]>`
     SELECT COALESCE(NULLIF(metadata->>'src', ''), 'кабинет') AS src, COUNT(DISTINCT telegram_id)::bigint AS n FROM events
-    WHERE type = 'zalety_ev' AND metadata->>'ev' = 'open' AND created_at > NOW() - make_interval(days => ${days})
+    WHERE type = 'zalety_ev' AND metadata->>'ev' = 'open' AND created_at > NOW() - (${days}::int * interval '1 day')
     GROUP BY 1 ORDER BY 2 DESC`;
   const niches = await prisma.$queryRaw<{ title: string; n: bigint }[]>`
     SELECT COALESCE(n.title, c.niche) AS title, COUNT(*)::bigint AS n FROM zalety_choice c
@@ -49,9 +49,9 @@ export async function weekStats(days = 7) {
   const returning = num(await prisma.$queryRaw<N[]>`SELECT COUNT(*)::bigint AS n FROM zalety_choice WHERE opens >= 2`);
   const notify = await prisma.$queryRaw<{ sent: bigint; blocked: bigint }[]>`
     SELECT COALESCE(SUM((metadata->>'sent')::int), 0)::bigint AS sent, COALESCE(SUM((metadata->>'blocked')::int), 0)::bigint AS blocked
-    FROM events WHERE type = 'zalety_ev' AND metadata->>'ev' = 'notify' AND created_at > NOW() - make_interval(days => ${days})`;
+    FROM events WHERE type = 'zalety_ev' AND metadata->>'ev' = 'notify' AND created_at > NOW() - (${days}::int * interval '1 day')`;
   const errors = num(await prisma.$queryRaw<N[]>`
-    SELECT COUNT(*)::bigint AS n FROM events WHERE type = 'zalety_error' AND created_at > NOW() - make_interval(days => ${days})`);
+    SELECT COUNT(*)::bigint AS n FROM events WHERE type = 'zalety_error' AND created_at > NOW() - (${days}::int * interval '1 day')`);
   const lastErrors = await prisma.$queryRaw<{ at: Date; ev: string; where: string | null; msg: string | null; tg: bigint | null }[]>`
     SELECT created_at AS at, metadata->>'ev' AS ev, metadata->>'where' AS where, metadata->>'msg' AS msg, telegram_id AS tg
     FROM events WHERE type = 'zalety_error' ORDER BY created_at DESC LIMIT 20`;
