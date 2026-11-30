@@ -1,0 +1,362 @@
+'use client';
+
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { waitForTelegramWebApp, type TelegramWebAppLike } from '@/lib/telegram-ready';
+import { previewAs } from '@/lib/uniq/preview';
+import OpenInBrowser from '@/components/OpenInBrowser';
+
+// «Залёты ниши»: pick a niche once, every Monday the 3 reels that took off in it, with why and
+// which hook to take. Data: /api/cabinet/zalety (picks come from the bank of donors).
+
+const BOT_URL = 'https://t.me/testtoyzbot';
+
+type Niche = { id: string; title: string };
+type Pick = { pos: number; code: string; author: string; url: string; plays: number; median: number; x: number; posted: string | null; why: string; zahod: string };
+type Data = { niches: Niche[]; choice: { niche: string | null; custom: string | null } | null; week: string | null; picks: Pick[] };
+
+const plural = (n: number, one: string, few: string, many: string) => {
+  const a = n % 10, b = n % 100;
+  return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
+};
+function views(n: number) {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace('.', ',').replace(',0', '')} млн`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)} тыс.`;
+  return String(n);
+}
+const times = (x: number) => (x >= 10 ? Math.round(x) : Math.round(x * 10) / 10).toString().replace('.', ',');
+const ddmm = (iso: string | null) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '');
+
+function TelegramLoginButton() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || el.childElementCount > 0) return;
+    const s = document.createElement('script');
+    s.src = 'https://telegram.org/js/telegram-widget.js?22';
+    s.async = true;
+    s.setAttribute('data-telegram-login', 'testtoyzbot');
+    s.setAttribute('data-size', 'large');
+    s.setAttribute('data-radius', '10');
+    s.setAttribute('data-auth-url', 'https://world.thesashatoyz.com/api/cabinet/auth-telegram');
+    el.appendChild(s);
+  }, []);
+  return <div ref={ref} className="zl-tg-login" />;
+}
+
+function PickCard({ p, onOpen }: { p: Pick; onOpen: (url: string) => void }) {
+  return (
+    <article className="zl-pick">
+      <button type="button" className="zl-cover" onClick={() => onOpen(p.url)} aria-label={`Открыть рилс @${p.author}`}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={`/api/zalety/cover/${encodeURIComponent(p.code)}`} alt="" loading="lazy" />
+        <span className="zl-x">×{times(p.x)}</span>
+      </button>
+      <div className="zl-body">
+        <div className="zl-meta">
+          <b>{views(p.plays)} {plural(p.plays, 'просмотр', 'просмотра', 'просмотров')}</b>
+          <span>обычно у автора {views(p.median)}</span>
+        </div>
+        <div className="zl-author">@{p.author}{p.posted ? ` · ${ddmm(p.posted)}` : ''}</div>
+        {p.why && (
+          <div className="zl-block">
+            <div className="zl-h">Почему залетел</div>
+            <p>{p.why}</p>
+          </div>
+        )}
+        {p.zahod && (
+          <div className="zl-block zl-zahod">
+            <div className="zl-h">Заход себе</div>
+            <p>{p.zahod}</p>
+          </div>
+        )}
+        <button type="button" className="zl-open" onClick={() => onOpen(p.url)}>Смотреть рилс →</button>
+      </div>
+    </article>
+  );
+}
+
+function ZaletyInner() {
+  const [state, setState] = useState<'load' | 'guest' | 'closed' | 'subscribe' | 'broken' | 'ok'>('load');
+  const [data, setData] = useState<Data | null>(null);
+  const [channel, setChannel] = useState('https://t.me/sashatoyz');
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [other, setOther] = useState(false);
+  const [custom, setCustom] = useState('');
+  const [saved, setSaved] = useState(false);
+  const initData = useRef('');
+  const tgRef = useRef<TelegramWebAppLike | null>(null);
+
+  const headers = useCallback((): Record<string, string> => ({
+    'Content-Type': 'application/json',
+    ...(initData.current ? { 'x-tg-init-data': initData.current } : {}),
+  }), []);
+
+  const qs = useCallback((extra: Record<string, string> = {}) => {
+    const p = new URLSearchParams(extra);
+    if (previewAs()) p.set('as', 'free');
+    return p.toString() ? `?${p}` : '';
+  }, []);
+
+  const apply = useCallback(async (res: Response) => {
+    const d = await res.json().catch(() => ({}));
+    if (d.channel) setChannel(String(d.channel));
+    if (res.status === 401) { setState('guest'); return; }
+    if (res.status === 403) { setState(d.code === 'subscribe' ? 'subscribe' : 'closed'); return; }
+    if (!res.ok) { setMsg(d.error || 'Не получилось. Обнови страницу.'); if (!data) setState('broken'); return; }
+    setData(d as Data);
+    setState('ok');
+  }, [data]);
+
+  const load = useCallback(async (extra: Record<string, string> = {}) => {
+    const res = await fetch(`/api/cabinet/zalety${qs(extra)}`, { headers: headers(), credentials: 'same-origin', cache: 'no-store' });
+    await apply(res);
+  }, [apply, headers, qs]);
+
+  useEffect(() => {
+    let stop = false;
+    (async () => {
+      const tg = await waitForTelegramWebApp();
+      if (stop) return;
+      tgRef.current = tg;
+      if (tg) { try { tg.ready(); tg.expand(); } catch { /* noop */ } }
+      { const raw = (tg as unknown as { initData?: unknown } | null)?.initData; initData.current = typeof raw === 'string' ? raw : ''; }
+      try { await load(); } catch { if (!stop) setState('guest'); }
+    })();
+    return () => { stop = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function save(body: { niche?: string; custom?: string }) {
+    setBusy(true); setMsg(null);
+    try {
+      const res = await fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify(body) });
+      await apply(res);
+      if (res.ok) {
+        if (body.niche) { setPicking(false); setOther(false); window.scrollTo({ top: 0 }); }
+        if (body.custom) { setSaved(true); setCustom(''); }
+      }
+    } catch {
+      setMsg('Нет связи. Попробуй ещё раз.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openLink(url: string) {
+    const tg = tgRef.current;
+    if (tg?.openLink) tg.openLink(url);
+    else window.open(url, '_blank', 'noopener');
+  }
+
+  const choice = data?.choice?.niche ? data.niches.find((n) => n.id === data.choice?.niche) ?? null : null;
+  const showPicker = state === 'ok' && data && (!choice || picking);
+
+  return (
+    <main className="zl-wrap">
+      <link rel="preconnect" href="https://fonts.googleapis.com" />
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+      <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800;900&family=Manrope:wght@400;500;600;700&subset=cyrillic,latin&display=swap"
+        rel="stylesheet" media="print"
+        onLoad={(e) => { (e.currentTarget as HTMLLinkElement).media = 'all'; }} />
+
+      <header className="zl-top">
+        <a className="zl-back" href="/dostup">‹ Кабинет</a>
+        <div className="zl-brand">Залёты ниши</div>
+        <div className="zl-sub">Каждый понедельник 3 рилса, которые залетели в твоей нише: почему и какой заход взять себе</div>
+        <OpenInBrowser path="/zalety" className="zl-browser" />
+      </header>
+
+      {state === 'load' && <div className="zl-state"><div className="zl-spinner" /><p>Загрузка…</p></div>}
+
+      {state === 'guest' && (
+        <div className="zl-card">
+          <div className="zl-title">Вход</div>
+          <p className="zl-p">Ниша привязывается к твоему Telegram. Войди, и залёты откроются.</p>
+          <TelegramLoginButton />
+          <a className="zl-alt" href={BOT_URL} target="_blank" rel="noopener noreferrer">Или открыть в боте →</a>
+        </div>
+      )}
+
+      {state === 'closed' && (
+        <div className="zl-card"><div className="zl-title">Скоро откроется</div><p className="zl-p">Раздел ещё собирается. Как откроем, напишу в боте.</p></div>
+      )}
+
+      {state === 'subscribe' && (
+        <div className="zl-card">
+          <div className="zl-title">Сначала подпишись на канал</div>
+          <p className="zl-p">Залёты бесплатные для подписчиков моего канала. Подпишись и возвращайся сюда.</p>
+          <button type="button" className="zl-cta" onClick={() => {
+            const tg = tgRef.current as (TelegramWebAppLike & { openTelegramLink?: (u: string) => void }) | null;
+            if (tg?.openTelegramLink) tg.openTelegramLink(channel); else window.open(channel, '_blank', 'noopener');
+          }}>Подписаться на канал</button>
+          <button type="button" className="zl-ghost" onClick={() => { void load({ checked: '1' }); }}>Я подписался</button>
+        </div>
+      )}
+
+      {state === 'broken' && <div className="zl-card"><div className="zl-error" role="alert">{msg}</div></div>}
+
+      {showPicker && data && (
+        <section className="zl-card">
+          <div className="zl-title">{choice ? 'Сменить нишу' : 'Какая у тебя ниша?'}</div>
+          <p className="zl-p">Выбери один раз, дальше залёты будут приходить по ней.</p>
+          <div className="zl-chips">
+            {data.niches.map((n) => (
+              <button key={n.id} type="button" disabled={busy}
+                className={`zl-chip${choice?.id === n.id ? ' zl-chip-on' : ''}`}
+                onClick={() => { void save({ niche: n.id }); }}>
+                {n.title}
+              </button>
+            ))}
+            <button type="button" className={`zl-chip zl-chip-other${other ? ' zl-chip-on' : ''}`} onClick={() => { setOther((v) => !v); setSaved(false); }}>
+              Моей нет
+            </button>
+          </div>
+          {other && (
+            <div className="zl-other">
+              {saved ? (
+                <p className="zl-ok">Записал. Когда наберётся достаточно людей с такой нишей, добавлю её. Пока выбери самую близкую.</p>
+              ) : (
+                <form onSubmit={(e) => { e.preventDefault(); if (custom.trim()) void save({ custom }); }}>
+                  <input className="zl-input" value={custom} maxLength={120} onChange={(e) => setCustom(e.target.value)}
+                    placeholder="Например: стоматология, недвижимость" aria-label="Твоя ниша" />
+                  <button type="submit" className="zl-cta" disabled={busy || !custom.trim()}>Отправить</button>
+                </form>
+              )}
+            </div>
+          )}
+          {choice && picking && <button type="button" className="zl-ghost" onClick={() => setPicking(false)}>Оставить «{choice.title}»</button>}
+          {msg && <div className="zl-error" role="alert">{msg}</div>}
+        </section>
+      )}
+
+      {state === 'ok' && data && choice && !picking && (
+        <>
+          <div className="zl-niche">
+            <div>
+              <div className="zl-niche-label">Твоя ниша</div>
+              <div className="zl-niche-name">{choice.title}</div>
+            </div>
+            <button type="button" className="zl-change" onClick={() => { setPicking(true); setMsg(null); }}>Сменить</button>
+          </div>
+          {data.week && <div className="zl-week">Залёты недели от {ddmm(data.week)}. Следующие в понедельник.</div>}
+          {data.picks.length === 0 ? (
+            <div className="zl-card"><p className="zl-p">На этой неделе по твоей нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
+          ) : (
+            data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} />)
+          )}
+        </>
+      )}
+
+      <style>{`
+        html, body {
+          background: oklch(0.97 0.006 75) !important;
+          height: auto !important; min-height: 100% !important;
+          overflow-y: auto !important; position: static !important;
+        }
+        .zl-wrap {
+          --zl-bg: oklch(0.97 0.006 75); --zl-text: oklch(0.16 0.015 55);
+          --zl-muted: oklch(0.46 0.012 55); --zl-accent: oklch(0.60 0.19 52);
+          --zl-accent-soft: oklch(0.93 0.04 52); --zl-surface: oklch(1 0 0);
+          --zl-line: oklch(0.90 0.008 75); --zl-good: oklch(0.55 0.13 150); --zl-good-soft: oklch(0.95 0.04 150);
+          max-width: 540px; margin: 0 auto; padding: 26px 16px 60px;
+          font-family: 'Manrope', system-ui, sans-serif; color: var(--zl-text);
+          background: var(--zl-bg); min-height: 100svh;
+        }
+        .zl-wrap * { box-sizing: border-box; }
+        .zl-top { margin-bottom: 16px; }
+        .zl-back { display: inline-block; text-decoration: none; color: var(--zl-muted); font-size: 13px; font-weight: 600; margin-bottom: 10px; padding: 4px 0; }
+        .zl-brand { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 28px; letter-spacing: -0.025em; line-height: 1.1; }
+        .zl-sub { color: var(--zl-muted); font-size: 13px; margin-top: 5px; line-height: 1.4; text-wrap: pretty; }
+        .zl-browser {
+          display: inline-block; margin-top: 12px; cursor: pointer; background: none;
+          border: 1px solid var(--zl-line); color: var(--zl-muted); font-family: inherit;
+          font-weight: 600; font-size: 13px; padding: 8px 13px; border-radius: 10px;
+        }
+        .zl-card { background: var(--zl-surface); border: 1px solid var(--zl-line); border-radius: 18px; padding: 18px; margin-bottom: 12px; }
+        .zl-title { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 20px; letter-spacing: -0.015em; margin: 0 0 6px; }
+        .zl-p { margin: 0 0 14px; font-size: 14px; line-height: 1.45; color: var(--zl-muted); text-wrap: pretty; }
+        .zl-alt { display: block; margin-top: 12px; color: var(--zl-accent); font-weight: 700; font-size: 14px; text-decoration: none; }
+        .zl-tg-login { min-height: 48px; }
+
+        .zl-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+        .zl-chip {
+          min-height: 44px; padding: 0 15px; border-radius: 999px; cursor: pointer;
+          font-family: inherit; font-weight: 700; font-size: 14.5px; color: var(--zl-text);
+          background: var(--zl-bg); border: 1px solid var(--zl-line);
+          transition: background-color .15s, border-color .15s, transform .1s;
+        }
+        .zl-chip:active { transform: scale(0.97); }
+        .zl-chip:disabled { opacity: .6; cursor: default; }
+        .zl-chip-on { background: var(--zl-accent); border-color: var(--zl-accent); color: oklch(1 0 0); }
+        .zl-chip-other { border-style: dashed; color: var(--zl-muted); }
+        .zl-chip-other.zl-chip-on { background: var(--zl-accent-soft); color: var(--zl-accent); border-color: var(--zl-accent); }
+        .zl-other { margin-top: 14px; }
+        .zl-input {
+          width: 100%; min-height: 48px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--zl-line);
+          font-family: inherit; font-size: 16px; color: var(--zl-text); background: var(--zl-bg);
+        }
+        .zl-input:focus { outline: 2px solid var(--zl-accent); outline-offset: 1px; }
+        .zl-ok { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--zl-good-soft); color: var(--zl-good); font-weight: 600; font-size: 14px; line-height: 1.45; }
+
+        .zl-cta, .zl-ghost {
+          display: flex; align-items: center; justify-content: center; width: 100%; min-height: 50px;
+          cursor: pointer; border-radius: 12px; font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 16px;
+        }
+        .zl-cta { margin-top: 10px; border: none; background: var(--zl-accent); color: oklch(1 0 0); }
+        .zl-cta:disabled { background: var(--zl-line); color: var(--zl-muted); cursor: default; }
+        .zl-ghost { margin-top: 10px; background: none; border: 1px solid var(--zl-line); color: var(--zl-text); }
+        .zl-error { margin-top: 12px; color: oklch(0.56 0.19 28); font-size: 14px; font-weight: 600; }
+
+        .zl-niche {
+          display: flex; align-items: center; justify-content: space-between; gap: 12px;
+          background: var(--zl-surface); border: 1px solid var(--zl-line); border-radius: 18px; padding: 14px 16px; margin-bottom: 10px;
+        }
+        .zl-niche-label { font-size: 12px; font-weight: 700; color: var(--zl-muted); }
+        .zl-niche-name { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 19px; letter-spacing: -0.01em; margin-top: 2px; }
+        .zl-change {
+          min-height: 40px; padding: 0 14px; border-radius: 10px; cursor: pointer; background: var(--zl-bg);
+          border: 1px solid var(--zl-line); font-family: inherit; font-weight: 700; font-size: 13.5px; color: var(--zl-text);
+        }
+        .zl-week { font-size: 13px; color: var(--zl-muted); margin: 4px 2px 14px; }
+
+        .zl-pick { background: var(--zl-surface); border: 1px solid var(--zl-line); border-radius: 18px; overflow: hidden; margin-bottom: 14px; }
+        .zl-cover { position: relative; display: block; width: 100%; aspect-ratio: 4 / 5; padding: 0; border: none; cursor: pointer; background: var(--zl-line); }
+        .zl-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .zl-x {
+          position: absolute; left: 12px; top: 12px; padding: 6px 10px; border-radius: 999px;
+          background: var(--zl-accent); color: oklch(1 0 0); font-family: 'Archivo', system-ui, sans-serif;
+          font-weight: 900; font-size: 15px; font-variant-numeric: tabular-nums;
+        }
+        .zl-body { padding: 16px; }
+        .zl-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+        .zl-meta b { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums; }
+        .zl-meta span { font-size: 13px; color: var(--zl-muted); }
+        .zl-author { font-size: 13px; color: var(--zl-muted); margin-top: 3px; }
+        .zl-block { margin-top: 14px; }
+        .zl-h { font-size: 12px; font-weight: 800; letter-spacing: 0.02em; color: var(--zl-muted); margin-bottom: 4px; }
+        .zl-block p { margin: 0; font-size: 14.5px; line-height: 1.5; text-wrap: pretty; }
+        .zl-zahod { padding: 12px 14px; border-radius: 12px; background: var(--zl-accent-soft); }
+        .zl-zahod .zl-h { color: var(--zl-accent); }
+        .zl-open {
+          margin-top: 14px; width: 100%; min-height: 46px; border-radius: 12px; cursor: pointer;
+          background: none; border: 1px solid var(--zl-line); font-family: inherit; font-weight: 700; font-size: 14.5px; color: var(--zl-text);
+        }
+
+        .zl-state { text-align: center; padding: 48px 0; color: var(--zl-muted); }
+        .zl-spinner { width: 28px; height: 28px; margin: 0 auto 12px; border-radius: 50%; border: 3px solid var(--zl-line); border-top-color: var(--zl-accent); animation: zl-spin 0.8s linear infinite; }
+        @keyframes zl-spin { to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) { .zl-spinner { animation-duration: 2.4s; } .zl-chip:active { transform: none; } }
+      `}</style>
+    </main>
+  );
+}
+
+export default function ZaletyPage() {
+  return (
+    <Suspense fallback={null}>
+      <ZaletyInner />
+    </Suspense>
+  );
+}

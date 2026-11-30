@@ -1,0 +1,150 @@
+// «Залёты ниши» (/zalety): a person picks their niche once and every Monday gets the 3 reels
+// that took off in it. The picks come from the bank of donors (bank-donorov niche_judge.py),
+// which posts them to /api/zalety/sync. Tables: scripts/zalety-tables.mjs (raw SQL, no prisma models).
+
+import { prisma } from '@/lib/prisma';
+
+export class ZaletyError extends Error {}
+
+export type Niche = { id: string; title: string };
+export type Pick = {
+  pos: number;
+  code: string;
+  author: string;
+  url: string;
+  plays: number;
+  median: number;
+  x: number;
+  posted: string | null;
+  why: string;
+  zahod: string;
+};
+export type Choice = { niche: string | null; custom: string | null };
+
+const ID = /^[a-z0-9_-]{1,40}$/;
+const CODE = /^[A-Za-z0-9_-]{5,40}$/;
+const WEEK = /^\d{4}-\d{2}-\d{2}$/;
+export const MAX_PICKS = 3;
+const MAX_COVER = 400_000;
+
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const int = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0);
+
+export type SyncBody = {
+  week: string;
+  niches: { id: string; title: string; picks: Array<Record<string, unknown>> }[];
+  covers?: Record<string, string>; // code → base64 jpeg
+};
+
+/** Replaces the niche list and the given week's picks; covers are added (never re-sent ones are kept). */
+export async function syncZalety(body: SyncBody) {
+  const week = str(body?.week, 10);
+  if (!WEEK.test(week)) throw new ZaletyError('week: нужна дата YYYY-MM-DD');
+  if (!Array.isArray(body.niches) || body.niches.length === 0) throw new ZaletyError('niches: пусто');
+
+  const niches: Niche[] = [];
+  const picks: (Pick & { niche: string })[] = [];
+  for (const n of body.niches) {
+    const id = str(n?.id, 40);
+    const title = str(n?.title, 80);
+    if (!ID.test(id) || !title) throw new ZaletyError(`ниша без id или названия: ${id || '?'}`);
+    niches.push({ id, title });
+    (Array.isArray(n.picks) ? n.picks : []).slice(0, MAX_PICKS).forEach((p, i) => {
+      const code = str(p.code, 40);
+      if (!CODE.test(code)) return;
+      picks.push({
+        niche: id, pos: i + 1, code,
+        author: str(p.author, 60), url: str(p.url, 200) || `https://www.instagram.com/reel/${code}/`,
+        plays: int(p.plays), median: int(p.median), x: typeof p.x === 'number' ? p.x : 0,
+        posted: str(p.date, 10) || null, why: str(p.why, 600), zahod: str(p.zahod, 600),
+      });
+    });
+  }
+
+  const covers: { code: string; jpeg: Buffer }[] = [];
+  for (const [code, b64] of Object.entries(body.covers || {})) {
+    if (!CODE.test(code) || typeof b64 !== 'string') continue;
+    const jpeg = Buffer.from(b64, 'base64');
+    if (jpeg.length > 0 && jpeg.length <= MAX_COVER) covers.push({ code, jpeg });
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`DELETE FROM zalety_niches`;
+    for (const [i, n] of niches.entries()) {
+      await tx.$executeRaw`INSERT INTO zalety_niches (id, title, ord) VALUES (${n.id}, ${n.title}, ${i})`;
+    }
+    await tx.$executeRaw`DELETE FROM zalety_picks WHERE week = ${week}`;
+    for (const p of picks) {
+      await tx.$executeRaw`INSERT INTO zalety_picks (week, niche, pos, code, author, url, plays, median, x, posted, why, zahod)
+        VALUES (${week}, ${p.niche}, ${p.pos}, ${p.code}, ${p.author}, ${p.url}, ${p.plays}, ${p.median}, ${p.x}, ${p.posted}, ${p.why}, ${p.zahod})`;
+    }
+    for (const c of covers) {
+      await tx.$executeRaw`INSERT INTO zalety_covers (code, jpeg) VALUES (${c.code}, ${c.jpeg}) ON CONFLICT (code) DO UPDATE SET jpeg = EXCLUDED.jpeg`;
+    }
+  }, { timeout: 30_000 });
+
+  const people = await prisma.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*)::bigint AS n FROM zalety_choice WHERE niche IS NOT NULL`;
+  return { week, niches: niches.length, picks: picks.length, covers: covers.length, people: Number(people[0]?.n ?? 0) };
+}
+
+export async function listNiches(): Promise<Niche[]> {
+  return prisma.$queryRaw<Niche[]>`SELECT id, title FROM zalety_niches ORDER BY ord`;
+}
+
+/** The latest week that has picks, or null before the first sync. */
+export async function latestWeek(): Promise<string | null> {
+  const r = await prisma.$queryRaw<{ week: string | null }[]>`SELECT MAX(week) AS week FROM zalety_picks`;
+  return r[0]?.week ?? null;
+}
+
+export async function picksFor(niche: string, week: string): Promise<Pick[]> {
+  const rows = await prisma.$queryRaw<(Omit<Pick, 'x'> & { x: number })[]>`
+    SELECT pos, code, author, url, plays, median, x, posted, why, zahod
+    FROM zalety_picks WHERE week = ${week} AND niche = ${niche} ORDER BY pos`;
+  return rows.map((r) => ({ ...r, x: Number(r.x) }));
+}
+
+export async function getChoice(telegramId: number): Promise<Choice | null> {
+  const r = await prisma.$queryRaw<Choice[]>`SELECT niche, custom FROM zalety_choice WHERE telegram_id = ${BigInt(telegramId)}`;
+  return r[0] ?? null;
+}
+
+/** Counts an open of the page (people who stop opening are the signal the feed is not useful). */
+export async function countOpen(telegramId: number) {
+  await prisma.$executeRaw`UPDATE zalety_choice SET opens = opens + 1, last_open_at = NOW() WHERE telegram_id = ${BigInt(telegramId)}`;
+}
+
+/** Saves the niche (must be a known one) and/or the free-text «моей ниши нет». */
+export async function saveChoice(telegramId: number, niche: string | null, custom: string | null) {
+  if (niche !== null) {
+    const known = (await listNiches()).some((n) => n.id === niche);
+    if (!known) throw new ZaletyError('Такой ниши нет. Обнови страницу.');
+  }
+  const c = custom === null ? null : custom.trim().slice(0, 120) || null;
+  const id = BigInt(telegramId);
+  await prisma.$executeRaw`
+    INSERT INTO zalety_choice (telegram_id, niche, custom) VALUES (${id}, ${niche}, ${c})
+    ON CONFLICT (telegram_id) DO UPDATE SET
+      niche = COALESCE(EXCLUDED.niche, zalety_choice.niche),
+      custom = COALESCE(EXCLUDED.custom, zalety_choice.custom),
+      updated_at = NOW()`;
+}
+
+export async function coverJpeg(code: string): Promise<Buffer | null> {
+  if (!CODE.test(code)) return null;
+  const r = await prisma.$queryRaw<{ jpeg: Buffer }[]>`SELECT jpeg FROM zalety_covers WHERE code = ${code}`;
+  return r[0]?.jpeg ? Buffer.from(r[0].jpeg) : null;
+}
+
+/** People with a niche who have not been told about this week yet (the notify route sends in batches). */
+export async function toNotify(week: string, limit: number) {
+  return prisma.$queryRaw<{ telegram_id: bigint; niche: string; title: string }[]>`
+    SELECT c.telegram_id, c.niche, n.title FROM zalety_choice c JOIN zalety_niches n ON n.id = c.niche
+    WHERE c.niche IS NOT NULL AND (c.notified_week IS NULL OR c.notified_week < ${week})
+      AND EXISTS (SELECT 1 FROM zalety_picks p WHERE p.week = ${week} AND p.niche = c.niche)
+    ORDER BY c.telegram_id LIMIT ${limit}`;
+}
+
+export async function markNotified(telegramId: bigint, week: string) {
+  await prisma.$executeRaw`UPDATE zalety_choice SET notified_week = ${week} WHERE telegram_id = ${telegramId}`;
+}
