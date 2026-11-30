@@ -4,11 +4,15 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { waitForTelegramWebApp, type TelegramWebAppLike } from '@/lib/telegram-ready';
 import { previewAs } from '@/lib/uniq/preview';
 import OpenInBrowser from '@/components/OpenInBrowser';
+import Script from 'next/script';
 
 // «Залёты ниши»: pick a niche once, every Monday the 3 reels that took off in it, with why and
 // which hook to take. Data: /api/cabinet/zalety (picks come from the bank of donors).
 
 const BOT_URL = 'https://t.me/testtoyzbot';
+// Microsoft Clarity (session recordings, heatmaps) on this page only. Inputs are masked by Clarity.
+const CLARITY_ID = 'zlp1a0viwg';
+type ClarityFn = (...args: unknown[]) => void;
 
 type Niche = { id: string; title: string };
 type Pick = { pos: number; code: string; author: string; url: string; plays: number; median: number; x: number; posted: string | null; why: string; zahod: string };
@@ -195,6 +199,16 @@ function ZaletyInner() {
     void fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify({ ev, meta }), keepalive: true }).catch(() => {});
   }, [headers, qs]);
 
+  // Clarity tags: filter recordings by niche, tariff, offer variant and whether the referral opened everything.
+  useEffect(() => {
+    if (state !== 'ok' || !data) return;
+    const c = (window as unknown as { clarity?: ClarityFn }).clarity;
+    if (!c) return;
+    c('set', 'niche', data.choice?.niche ?? 'none');
+    c('set', 'tier', data.paid ? 'paid' : data.all ? 'friend' : 'free');
+    c('set', 'offer', data.offer ?? 'none');
+  }, [state, data]);
+
   // Engaged time: counts only while the page is on screen and the person touched or scrolled in the
   // last 15 s (a minimised Mini App is not «reading»). Flushed when the page leaves the screen and once
   // a minute, so a killed app still loses at most a minute.
@@ -317,6 +331,7 @@ function ZaletyInner() {
 
   return (
     <main className="zl-wrap">
+      <Script id="clarity" strategy="afterInteractive">{`(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","${CLARITY_ID}");`}</Script>
       <link rel="preconnect" href="https://fonts.googleapis.com" />
       <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
       <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800;900&family=Manrope:wght@400;500;600;700&subset=cyrillic,latin&display=swap"
