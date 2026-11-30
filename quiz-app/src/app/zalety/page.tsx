@@ -202,11 +202,14 @@ function ZaletyInner() {
   // Clarity tags: filter recordings by niche, tariff, offer variant and whether the referral opened everything.
   useEffect(() => {
     if (state !== 'ok' || !data) return;
-    const c = (window as unknown as { clarity?: ClarityFn }).clarity;
-    if (!c) return;
-    c('set', 'niche', data.choice?.niche ?? 'none');
-    c('set', 'tier', data.paid ? 'paid' : data.all ? 'friend' : 'free');
-    c('set', 'offer', data.offer ?? 'none');
+    const c = (window as unknown as { clarity?: unknown }).clarity;
+    if (typeof c !== 'function') return;   // not loaded yet, blocked, or Clarity switched itself off (bots)
+    const set = c as ClarityFn;
+    try {
+      set('set', 'niche', data.choice?.niche ?? 'none');
+      set('set', 'tier', data.paid ? 'paid' : data.all ? 'friend' : 'free');
+      set('set', 'offer', data.offer ?? 'none');
+    } catch { /* analytics only */ }
   }, [state, data]);
 
   // Engaged time: counts only while the page is on screen and the person touched or scrolled in the
