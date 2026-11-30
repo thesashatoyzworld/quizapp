@@ -23,7 +23,7 @@ type Data = {
 };
 
 // A/B offer under the free top-3. One per person (the cabinet picks it by id); utm_medium tells them apart.
-const OFFERS: Record<Offer, { file: string; title: (more: number) => string; text: (more: number) => string; cta: string; note: string; url: string; bar: string; barNote: string; barCta: string }> = {
+const OFFERS: Record<Offer, { file: string; title: (more: number) => string; text: (more: number) => string; cta: string; note: string; url: string; bar: string; barNote: string[]; barCta: string }> = {
   potok: {
     file: 'поток_спроса.exe',
     title: () => 'Заход есть. Теперь налей в него свой смысл',
@@ -32,7 +32,7 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     note: 'сначала видео на 6 минут, потом решаешь',
     url: 'https://thesashatoyz.com/potok-sprosa?utm_source=kabinet&utm_medium=zalety_a&utm_campaign=potok',
     bar: 'Просмотры за 7 дней на заходах, которые уже залетели',
-    barNote: 'Женя: 154 → 134 000 · Мовлат: 2 тыс. → 218 тыс.',
+    barNote: ['Женя: 154 → 134 тыс.', 'Мовлат: 2 тыс. → 218 тыс.'],
     barCta: 'Забрать',
   },
   '360': {
@@ -43,7 +43,7 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     note: 'напишу лично, когда открою набор',
     url: 'https://thesashatoyz.com/360?from=zalety-b&utm_source=kabinet&utm_medium=zalety_b&utm_campaign=360',
     bar: 'Личный бренд на 360',
-    barNote: 'результат за 3 месяца или возврат',
+    barNote: ['результат за 3 месяца или возврат'],
     barCta: 'В лист',
   },
 };
@@ -69,7 +69,7 @@ function OfferCard({ kind, onTrack }: { kind: Offer; onTrack: Track }) {
   return (
     <aside className="zl-bar" aria-label={o.bar}>
       <div className="zl-bar-in">
-        <div className="zl-bar-txt"><b>{o.bar}</b><span>{o.barNote}</span></div>
+        <div className="zl-bar-txt"><b>{o.bar}</b><span>{o.barNote.map((n, i) => <i key={n}>{i > 0 ? ' · ' : ''}{n}</i>)}</span></div>
         <a className="zl-bar-cta" href={o.url} target="_blank" rel="noopener"
           onClick={(e) => { onTrack('cta_click', { offer: kind }); e.preventDefault(); goInside(o.url); }}>{o.barCta} →</a>
       </div>
@@ -604,6 +604,7 @@ function ZaletyInner() {
         .zl-bar-txt { flex: 1; min-width: 0; }
         .zl-bar-txt b { display: block; font-size: 14px; line-height: 1.25; }
         .zl-bar-txt span { display: block; font-size: 12px; color: var(--zl-muted); margin-top: 2px; }
+        .zl-bar-txt i { font-style: normal; white-space: nowrap; }
         .zl-bar-cta {
           flex: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 12px;
           background: var(--zl-accent); color: oklch(0.99 0.005 75); text-decoration: none;
