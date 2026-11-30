@@ -959,10 +959,10 @@ function OfferCard({ kind, uid, tg, onTrack }: { kind: Offer; uid: number | null
   // ?u= lets the course landing bind the checkout to this Telegram account.
   const o = kind === 'uroven' && uid ? { ...base, url: `${base.url}&u=${uid}` } : base;
   useEffect(() => { onTrack(`cta_view_${kind}`); }, [kind, onTrack]);
+  // Our landing and payment open in the same Mini App window (not the external browser, 30.11).
   const open = (e: React.MouseEvent<HTMLAnchorElement>) => {
     onTrack(`cta_click_${kind}`);
-    const t = tg as (TelegramWebAppLike & { openLink?: (u: string) => void }) | null;
-    if (t?.openLink) { e.preventDefault(); t.openLink(o.url); }
+    if (tg) { e.preventDefault(); window.location.href = o.url; }
   };
   return (
     <section className="un-offer" aria-label={o.title}>

@@ -31,9 +31,9 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     cta: 'Забрать «Поток Спроса»',
     note: 'сначала видео на 6 минут, потом решаешь',
     url: 'https://thesashatoyz.com/potok-sprosa?utm_source=kabinet&utm_medium=zalety_a&utm_campaign=potok',
-    bar: 'Как налить свой смысл в чужой заход',
-    barNote: '«Поток Спроса» · видео 6 минут',
-    barCta: 'Смотреть',
+    bar: 'Просмотры за 7 дней на заходах, которые уже залетели',
+    barNote: 'Женя: 154 → 134 000 · Мовлат: 2 тыс. → 218 тыс.',
+    barCta: 'Забрать',
   },
   '360': {
     file: 'личный_бренд_360.exe',
@@ -50,7 +50,13 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
 
 type Track = (ev: string, meta?: Record<string, string | number | boolean>) => void;
 
-function OfferCard({ kind, more, onOpen, onTrack }: { kind: Offer; more: number; onOpen: (url: string) => void; onTrack: Track }) {
+/** Our own pages (landing, payment) open in the same Mini App window: tg.openLink would throw the
+ *  person out to the external browser, away from Telegram and their login. */
+function goInside(url: string) {
+  window.location.href = url;
+}
+
+function OfferCard({ kind, onTrack }: { kind: Offer; onTrack: Track }) {
   const o = OFFERS[kind];
   useEffect(() => {
     try {
@@ -65,7 +71,7 @@ function OfferCard({ kind, more, onOpen, onTrack }: { kind: Offer; more: number;
       <div className="zl-bar-in">
         <div className="zl-bar-txt"><b>{o.bar}</b><span>{o.barNote}</span></div>
         <a className="zl-bar-cta" href={o.url} target="_blank" rel="noopener"
-          onClick={(e) => { onTrack('cta_click', { offer: kind }); e.preventDefault(); onOpen(o.url); }}>{o.barCta} →</a>
+          onClick={(e) => { onTrack('cta_click', { offer: kind }); e.preventDefault(); goInside(o.url); }}>{o.barCta} →</a>
       </div>
     </aside>
   );
@@ -509,7 +515,7 @@ function ZaletyInner() {
           {data.ref && data.all && (
             <button type="button" className="zl-ghost" onClick={() => openRef('done')}>Позвать ещё друзей</button>
           )}
-          {data.offer && <OfferCard kind={data.offer} more={data.more} onOpen={openLink} onTrack={track} />}
+          {data.offer && <OfferCard kind={data.offer} onTrack={track} />}
         </>
       )}
 
