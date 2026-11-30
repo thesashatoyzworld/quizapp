@@ -34,7 +34,7 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     title: () => 'Личный бренд на 360',
     text: () => 'Выведем твой контент, продукт и продажи на новый уровень. Через 3 месяца есть результат под твой запрос или вернём деньги.',
     cta: 'Встать в лист ожидания',
-    note: 'набор откроется в январе',
+    note: 'напишу лично, когда открою набор',
     url: 'https://thesashatoyz.com/360?from=zalety-b&utm_source=kabinet&utm_medium=zalety_b&utm_campaign=360',
   },
   full: {
@@ -42,7 +42,7 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     title: (more) => (more > 0 ? `В твоей нише на этой неделе ещё ${more} ${plural(more, 'залёт', 'залёта', 'залётов')}` : 'Все ниши и архив залётов'),
     text: () => 'Полный доступ: все залёты по теме каждую неделю, любая из ниш и архив прошлых недель. Входит в «Личный бренд на 360».',
     cta: 'Открыть полный доступ',
-    note: 'набор в 360 откроется в январе',
+    note: 'лист ожидания 360: напишу лично, когда открою набор',
     url: 'https://thesashatoyz.com/360?from=zalety-c&utm_source=kabinet&utm_medium=zalety_c&utm_campaign=360',
   },
 };
