@@ -11,7 +11,8 @@ export const UI_EVENTS = [
   'niche_blocked', // tried to change the niche before nextChange
   'card_view',     // a reel card scrolled into view (meta.pos, code)
   'reel_open',     // «Смотреть рилс» or the cover (meta.pos, code)
-  'ref_view',      // «позови друга» card seen (meta.more)
+  'ref_view',      // referral screen opened (meta.from: top | bottom | done)
+  'ref_copy',      // «Скопировать ссылку»
   'ref_share',     // share button pressed
   'cta_view',      // offer seen (meta.offer)
   'cta_click',     // offer pressed (meta.offer)

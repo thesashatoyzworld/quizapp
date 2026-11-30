@@ -56,7 +56,6 @@ function OfferCard({ kind, more, onOpen, onTrack }: { kind: Offer; more: number;
   }, [kind, onTrack]);
   return (
     <section className="zl-offer" aria-label={o.title(more)}>
-      <div className="zl-offer-bar"><span>{o.file}</span><i aria-hidden="true">_ □ ✕</i></div>
       <div className="zl-offer-body">
         <h2>{o.title(more)}</h2>
         <p>{o.text(more)}</p>
@@ -144,26 +143,48 @@ function PickCard({ p, onOpen, onTrack }: { p: Pick; onOpen: (url: string) => vo
   );
 }
 
-function RefCard({ refInfo, more, all, onShare, onTrack }: { refInfo: Ref; more: number; all: boolean; onShare: () => void; onTrack: Track }) {
-  useEffect(() => {
-    try { if (sessionStorage.getItem('zl:refv')) return; sessionStorage.setItem('zl:refv', '1'); } catch { /* count anyway */ }
-    onTrack('ref_view', { more, all, credited: refInfo.credited });
-  }, [more, all, refInfo.credited, onTrack]);
-  if (all) {
-    return (
-      <div className="zl-ref zl-ref-done">
-        <b>Друг засчитан: тебе открыты все залёты твоей ниши</b>
-        <p>Зови ещё, если хочешь помочь друзьям: ссылка та же.</p>
-        <button type="button" className="zl-ghost" onClick={onShare}>Поделиться ссылкой</button>
-      </div>
-    );
-  }
+function LockedCard({ more, onOpen }: { more: number; onOpen: () => void }) {
   return (
-    <div className="zl-ref">
-      <b>{more > 0 ? `В твоей нише на этой неделе ещё ${more} ${plural(more, 'залёт', 'залёта', 'залётов')}` : 'Открой все залёты своей ниши'}</b>
-      <p>Позови одного друга: как только он подпишется на канал и выберет нишу, тебе откроются все залёты по теме каждую неделю, а не только 3.{refInfo.invited > 0 ? ` Пришли по ссылке: ${refInfo.invited}, ждём, когда выберут нишу.` : ''}</p>
+    <button type="button" className="zl-locked" onClick={onOpen}>
+      <span className="zl-locked-ico" aria-hidden="true">🔒</span>
+      <b>Ещё {more} {plural(more, 'залёт', 'залёта', 'залётов')} этой недели</b>
+      <span>Позови друга, и откроются все →</span>
+    </button>
+  );
+}
+
+function RefScreen({ refInfo, more, all, onShare, onCopy, copied, onBack }: {
+  refInfo: Ref; more: number; all: boolean; onShare: () => void; onCopy: () => void; copied: boolean; onBack: () => void;
+}) {
+  return (
+    <section className="zl-refs">
+      <button type="button" className="zl-back zl-back-btn" onClick={onBack}>‹ К залётам</button>
+      {all ? (
+        <>
+          <h1 className="zl-refs-h">Готово: тебе открыты все залёты своей ниши</h1>
+          <p className="zl-p">Каждую неделю ты видишь все залёты по теме, а не только 3. Ссылкой можно делиться дальше: друг получит свои залёты.</p>
+        </>
+      ) : (
+        <>
+          <h1 className="zl-refs-h">{more > 0 ? `Открой ещё ${more} ${plural(more, 'залёт', 'залёта', 'залётов')} этой недели` : 'Открой все залёты своей ниши'}</h1>
+          <p className="zl-p">Позови одного друга, и навсегда откроются все залёты по теме в твоей нише, каждую неделю. Обычно это 5–9 вместо 3.</p>
+          <ol className="zl-steps">
+            <li><b>Отправь другу ссылку</b><span>кнопкой ниже, в любой чат Телеграма</span></li>
+            <li><b>Друг открывает залёты</b><span>подписывается на канал и выбирает свою нишу</span></li>
+            <li><b>Тебе открывается всё</b><span>бот напишет, что друг засчитан</span></li>
+          </ol>
+        </>
+      )}
       <button type="button" className="zl-cta" onClick={onShare}>Позвать друга</button>
-    </div>
+      <button type="button" className="zl-ghost" onClick={onCopy}>{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</button>
+      <div className="zl-refs-stat">
+        <div><b>{refInfo.invited}</b><span>пришли по ссылке</span></div>
+        <div><b>{refInfo.credited}</b><span>засчитано</span></div>
+      </div>
+      {refInfo.invited > refInfo.credited && !all && (
+        <p className="zl-note">Пришедший засчитается, когда подпишется на канал и выберет нишу.</p>
+      )}
+    </section>
   );
 }
 
@@ -174,6 +195,8 @@ function ZaletyInner() {
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [view, setView] = useState<'main' | 'ref'>('main');
+  const [copied, setCopied] = useState(false);
   const [other, setOther] = useState(false);
   const [custom, setCustom] = useState('');
   const [saved, setSaved] = useState(false);
@@ -196,6 +219,15 @@ function ZaletyInner() {
   const track: Track = useCallback((ev, meta = {}) => {
     void fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify({ ev, meta }), keepalive: true }).catch(() => {});
   }, [headers, qs]);
+
+  // Telegram's own back arrow on the referral screen.
+  useEffect(() => {
+    const bb = (tgRef.current as unknown as { BackButton?: { show: () => void; hide: () => void; onClick: (f: () => void) => void; offClick: (f: () => void) => void } } | null)?.BackButton;
+    if (!bb) return;
+    const back = () => setView('main');
+    if (view === 'ref') { bb.show(); bb.onClick(back); } else bb.hide();
+    return () => { bb.offClick(back); };
+  }, [view]);
 
   // Clarity tags: filter recordings by niche, tariff, offer variant and whether the referral opened everything.
   useEffect(() => {
@@ -309,6 +341,19 @@ function ZaletyInner() {
     }
   }
 
+  function openRef(from: string) {
+    track('ref_view', { from, more: data?.more ?? 0, all: !!data?.all });
+    setView('ref'); setCopied(false); window.scrollTo({ top: 0 });
+  }
+
+  async function copyLink() {
+    const link = data?.ref?.link;
+    if (!link) return;
+    track('ref_copy');
+    try { await navigator.clipboard.writeText(link); setCopied(true); }
+    catch { window.prompt('Скопируй ссылку', link); }
+  }
+
   function share() {
     const link = data?.ref?.link;
     if (!link) return;
@@ -410,7 +455,11 @@ function ZaletyInner() {
         </section>
       )}
 
-      {state === 'ok' && data && choice && !picking && (
+      {state === 'ok' && data && choice && !picking && view === 'ref' && data.ref && (
+        <RefScreen refInfo={data.ref} more={data.more} all={data.all} onShare={share} onCopy={() => { void copyLink(); }} copied={copied} onBack={() => setView('main')} />
+      )}
+
+      {state === 'ok' && data && choice && !picking && view === 'main' && (
         <>
           <div className="zl-niche">
             <div>
@@ -422,6 +471,12 @@ function ZaletyInner() {
               track(data.choice?.nextChange && !data.paid ? 'niche_blocked' : 'picker', { first: false });
             }}>Сменить</button>
           </div>
+          {data.ref && !data.all && data.more > 0 && (
+            <button type="button" className="zl-unlock" onClick={() => openRef('top')}>
+              <span aria-hidden="true">🔓</span> Открыть ещё {data.more} {plural(data.more, 'залёт', 'залёта', 'залётов')} <em>позови друга →</em>
+            </button>
+          )}
+          {data.offer && <OfferCard kind={data.offer} more={data.more} onOpen={openLink} onTrack={track} />}
           {data.paid && data.weeks.length > 1 && (
             <div className="zl-full">
               <div className="zl-full-label">Архив недель</div>
@@ -441,8 +496,10 @@ function ZaletyInner() {
           ) : (
             data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} />)
           )}
-          {data.ref && (data.more > 0 || data.all) && <RefCard refInfo={data.ref} more={data.more} all={data.all} onShare={share} onTrack={track} />}
-          {data.offer && <OfferCard kind={data.offer} more={data.more} onOpen={openLink} onTrack={track} />}
+          {data.ref && !data.all && data.more > 0 && <LockedCard more={data.more} onOpen={() => openRef('bottom')} />}
+          {data.ref && data.all && (
+            <button type="button" className="zl-ghost" onClick={() => openRef('done')}>Позвать ещё друзей</button>
+          )}
         </>
       )}
 
@@ -559,12 +616,41 @@ function ZaletyInner() {
         .zl-ref p { margin: 6px 0 0; font-size: 14px; line-height: 1.45; color: var(--zl-muted); text-wrap: pretty; }
         .zl-ref-done { border-style: solid; border-color: var(--zl-good); background: var(--zl-good-soft); }
         .zl-ref-done b { color: var(--zl-good); }
-        .zl-offer { margin: 22px 0 12px; border: 1.5px solid var(--zl-text); border-radius: 14px; overflow: hidden; background: var(--zl-accent-soft); box-shadow: 4px 4px 0 var(--zl-text); }
+        .zl-unlock {
+          display: flex; align-items: center; gap: 8px; width: 100%; min-height: 50px; margin: 0 0 10px; padding: 0 16px;
+          border: none; border-radius: 14px; cursor: pointer; background: var(--zl-text); color: oklch(0.97 0.006 75);
+          font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 15.5px; text-align: left;
+        }
+        .zl-unlock em { margin-left: auto; font-style: normal; font-family: 'Manrope', system-ui, sans-serif; font-weight: 700; font-size: 13px; opacity: .75; white-space: nowrap; }
+        .zl-locked {
+          display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 22px 16px; margin: 0 0 14px;
+          border-radius: 18px; border: 1.5px dashed var(--zl-accent); background: var(--zl-surface); cursor: pointer; font-family: inherit; color: var(--zl-text);
+        }
+        .zl-locked-ico { font-size: 22px; }
+        .zl-locked b { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 17px; }
+        .zl-locked span:last-child { color: var(--zl-accent); font-weight: 700; font-size: 14px; }
+        .zl-refs { padding-top: 4px; }
+        .zl-back-btn { background: none; border: none; cursor: pointer; font-family: inherit; }
+        .zl-refs-h { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 26px; line-height: 1.12; letter-spacing: -0.02em; margin: 6px 0 10px; text-wrap: balance; }
+        .zl-steps { list-style: none; counter-reset: s; margin: 6px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+        .zl-steps li { counter-increment: s; position: relative; padding: 12px 14px 12px 52px; border-radius: 14px; background: var(--zl-surface); border: 1px solid var(--zl-line); }
+        .zl-steps li::before {
+          content: counter(s); position: absolute; left: 14px; top: 12px; width: 26px; height: 26px; border-radius: 50%;
+          display: grid; place-items: center; background: var(--zl-accent); color: oklch(1 0 0); font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 14px;
+        }
+        .zl-steps b { display: block; font-size: 15px; }
+        .zl-steps span { display: block; font-size: 13.5px; color: var(--zl-muted); margin-top: 2px; }
+        .zl-refs-stat { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+        .zl-refs-stat div { background: var(--zl-surface); border: 1px solid var(--zl-line); border-radius: 14px; padding: 12px 14px; }
+        .zl-refs-stat b { display: block; font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 24px; font-variant-numeric: tabular-nums; }
+        .zl-refs-stat span { font-size: 12.5px; color: var(--zl-muted); }
+        .zl-note { font-size: 13px; color: var(--zl-muted); margin: 10px 2px 0; }
+        .zl-offer { margin: 0 0 12px; border: 1.5px solid var(--zl-text); border-radius: 14px; overflow: hidden; background: var(--zl-accent-soft); box-shadow: 4px 4px 0 var(--zl-text); }
         .zl-offer-bar { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; background: var(--zl-text); color: oklch(0.95 0.01 75); font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; }
         .zl-offer-bar i { font-style: normal; opacity: .7; letter-spacing: 0.15em; }
-        .zl-offer-body { padding: 16px 16px 14px; }
-        .zl-offer h2 { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 21px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 8px; text-wrap: balance; }
-        .zl-offer p { margin: 0 0 14px; font-size: 14.5px; line-height: 1.5; text-wrap: pretty; }
+        .zl-offer-body { padding: 14px 16px 12px; }
+        .zl-offer h2 { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 18px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 8px; text-wrap: balance; }
+        .zl-offer p { margin: 0 0 12px; font-size: 13.5px; line-height: 1.5; text-wrap: pretty; }
         .zl-offer-cta {
           display: flex; align-items: center; justify-content: center; min-height: 52px; border-radius: 12px;
           background: var(--zl-accent); color: oklch(0.99 0.005 75); text-decoration: none;
