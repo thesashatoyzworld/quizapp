@@ -1,6 +1,7 @@
 'use client';
 
 import Script from 'next/script';
+import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 
 // Microsoft Clarity (session recordings, heatmaps, rage clicks) on the whole cabinet and site,
@@ -11,7 +12,13 @@ const CLARITY_ID = 'zlp1a0viwg';
 
 export default function ClarityTag() {
   const path = usePathname() || '';
-  if (path.startsWith('/admin')) return null;
+  const admin = path.startsWith('/admin');
+  // Moving from the cabinet into /admin without a reload: stop recording, resume on the way out.
+  useEffect(() => {
+    const c = (window as unknown as { clarity?: unknown }).clarity;
+    if (typeof c === 'function') { try { (c as (a: string) => void)(admin ? 'stop' : 'start'); } catch { /* noop */ } }
+  }, [admin]);
+  if (admin) return null;
   return (
     <Script id="clarity" strategy="afterInteractive">{`(function(c,l,a,r,i,t,y){if(c[a])return;c[a]=function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","${CLARITY_ID}");`}</Script>
   );
