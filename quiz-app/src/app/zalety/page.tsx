@@ -32,7 +32,7 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     note: 'сначала видео на 6 минут, потом решаешь',
     url: 'https://thesashatoyz.com/potok-sprosa?utm_source=kabinet&utm_medium=zalety_a&utm_campaign=potok',
     bar: 'Просмотры за 7 дней на заходах, которые уже залетели',
-    barNote: ['154 → 134 тыс.', '2 тыс. → 218 тыс.'],
+    barNote: [],
     barCta: 'Забрать',
   },
   '360': {
@@ -43,7 +43,7 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     note: 'напишу лично, когда открою набор',
     url: 'https://thesashatoyz.com/360?from=zalety-b&utm_source=kabinet&utm_medium=zalety_b&utm_campaign=360',
     bar: 'Личный бренд на 360',
-    barNote: ['результат за 3 месяца или возврат'],
+    barNote: [],
     barCta: 'В лист',
   },
 };
@@ -69,7 +69,7 @@ function OfferCard({ kind, onTrack }: { kind: Offer; onTrack: Track }) {
   return (
     <aside className="zl-bar" aria-label={o.bar}>
       <div className="zl-bar-in">
-        <div className="zl-bar-txt"><b>{o.bar}</b><span>{o.barNote.map((n, i) => <Fragment key={n}>{i > 0 ? ' · ' : ''}<i>{n}</i></Fragment>)}</span></div>
+        <div className="zl-bar-txt"><b>{o.bar}</b>{o.barNote.length > 0 && <span>{o.barNote.map((n, i) => <Fragment key={n}>{i > 0 ? ' · ' : ''}<i>{n}</i></Fragment>)}</span>}</div>
         <a className="zl-bar-cta" href={o.url} target="_blank" rel="noopener"
           onClick={(e) => { onTrack('cta_click', { offer: kind }); e.preventDefault(); goInside(o.url); }}>{o.barCta} →</a>
       </div>
