@@ -53,7 +53,7 @@ function PickCard({ p, onOpen }: { p: Pick; onOpen: (url: string) => void }) {
       </button>
       <div className="zl-body">
         <div className="zl-meta">
-          <b>{views(p.plays)} {plural(p.plays, 'просмотр', 'просмотра', 'просмотров')}</b>
+          <b>{views(p.plays)} {p.plays >= 1000 ? 'просмотров' : plural(p.plays, 'просмотр', 'просмотра', 'просмотров')}</b>
           <span>обычно у автора {views(p.median)}</span>
         </div>
         <div className="zl-author">@{p.author}{p.posted ? ` · ${ddmm(p.posted)}` : ''}</div>
