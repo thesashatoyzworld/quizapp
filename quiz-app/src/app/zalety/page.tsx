@@ -58,7 +58,6 @@ function OfferCard({ kind, more, onOpen, onTrack }: { kind: Offer; more: number;
     <section className="zl-offer" aria-label={o.title(more)}>
       <div className="zl-offer-body">
         <h2>{o.title(more)}</h2>
-        <p>{o.text(more)}</p>
         <a className="zl-offer-cta" href={o.url} target="_blank" rel="noopener"
           onClick={(e) => { onTrack('cta_click', { offer: kind }); e.preventDefault(); onOpen(o.url); }}>{o.cta} →</a>
         <div className="zl-offer-note">{o.note}</div>
@@ -383,12 +382,12 @@ function ZaletyInner() {
         rel="stylesheet" media="print"
         onLoad={(e) => { (e.currentTarget as HTMLLinkElement).media = 'all'; }} />
 
-      <header className="zl-top">
+      {view === 'main' && <header className="zl-top">
         <a className="zl-back" href="/dostup">‹ Кабинет</a>
         <div className="zl-brand">Залёты ниши</div>
         <div className="zl-sub">Каждый понедельник 3 рилса, которые залетели в твоей нише: почему и какой заход взять себе</div>
         <OpenInBrowser path="/zalety" className="zl-browser" />
-      </header>
+      </header>}
 
       {state === 'load' && <div className="zl-state"><div className="zl-spinner" /><p>Загрузка…</p></div>}
 
