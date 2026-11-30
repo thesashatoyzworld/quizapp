@@ -102,17 +102,21 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const v = await gate(request);
-  if (v instanceof NextResponse) return v;
   const body = (await request.json().catch(() => ({}))) as { niche?: unknown; custom?: unknown; ev?: unknown; offer?: unknown; meta?: unknown };
 
-  // UI events from the page: {ev, meta}. Unknown events are dropped.
+  // UI events from the page: {ev, meta}. Only the signed identity is checked, not the channel:
+  // the subscribe screen itself must be counted. Unknown events are dropped.
   if (typeof body.ev === 'string') {
+    const id = verifiedViewer(request);
+    if (!id) return fail(401, 'auth', 'нет входа');
     if (!(UI_EVENTS as readonly string[]).includes(body.ev)) return fail(400, 'bad', 'нет события');
     const meta = body.meta && typeof body.meta === 'object' ? body.meta : { offer: body.offer };
-    await logZ(v.id, body.ev, meta);
+    await logZ(id, body.ev, meta);
     return NextResponse.json({ ok: true });
   }
+
+  const v = await gate(request);
+  if (v instanceof NextResponse) return v;
 
   const niche = typeof body.niche === 'string' && body.niche ? body.niche : null;
   const custom = typeof body.custom === 'string' ? body.custom : null;
