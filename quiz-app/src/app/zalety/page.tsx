@@ -32,7 +32,7 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     note: 'сначала видео на 6 минут, потом решаешь',
     url: 'https://thesashatoyz.com/potok-sprosa?utm_source=kabinet&utm_medium=zalety_a&utm_campaign=potok',
     bar: 'Просмотры за 7 дней на заходах, которые уже залетели',
-    barNote: ['Женя: 154 → 134 тыс.', 'Мовлат: 2 тыс. → 218 тыс.'],
+    barNote: ['154 → 134 тыс.', '2 тыс. → 218 тыс.'],
     barCta: 'Забрать',
   },
   '360': {
