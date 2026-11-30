@@ -20,6 +20,7 @@ export const UI_EVENTS = [
   'sub_retry',     // «Я подписался» pressed
   'js_error',      // window error / unhandled rejection (meta.msg)
   'api_error',     // a call to the cabinet failed (meta.status, path)
+  'time',          // engaged time since the last ping (meta.ms): page on screen and a touch/scroll in the last 15 s
 ] as const;
 export type UiEvent = (typeof UI_EVENTS)[number];
 

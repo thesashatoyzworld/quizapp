@@ -74,6 +74,7 @@ export async function GET(request: NextRequest) {
       '',
       `Открывали: ${s.openPeople} чел. (новых с нишей ${s.newNiche}, всего с нишей ${s.withNiche})`,
       `Смотрели карточки: ${s.cardPeople}, открыли рилс: ${s.reelPeople}`,
+      `Время на странице (вовлечённое): медиана ${s.timeMedian} с на человека за неделю`,
       `Рефералка: видели ${s.refViewPeople}, поделились ${s.refSharePeople}, пришли по ссылке ${s.refStarts}, засчитано ${s.refCredited}`,
       `Предложения: ${offers}`,
       `Уведомления в понедельник: ушло ${s.notifySent}, бот в блоке ${s.notifyBlocked}`,

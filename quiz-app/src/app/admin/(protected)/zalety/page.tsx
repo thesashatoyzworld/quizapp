@@ -60,6 +60,8 @@ export default async function ZaletyAdmin({ searchParams }: { searchParams: Prom
         [`Выбрали нишу за ${days} дн.`, s.newNiche],
         ['Открывали 2+ раза (всего)', s.returning],
         ['Пробовали сменить нишу раньше 30 дней', s.blockedPeople],
+        ['Время вовлечённости на человека, медиана', `${s.timeMedian} с`],
+        ['…у четверти самых вовлечённых больше', `${s.timeP75} с`],
         ['Ошибок за окно', s.errors],
       ]} />
 

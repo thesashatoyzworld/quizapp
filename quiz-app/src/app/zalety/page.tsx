@@ -195,6 +195,36 @@ function ZaletyInner() {
     void fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify({ ev, meta }), keepalive: true }).catch(() => {});
   }, [headers, qs]);
 
+  // Engaged time: counts only while the page is on screen and the person touched or scrolled in the
+  // last 15 s (a minimised Mini App is not «reading»). Flushed when the page leaves the screen and once
+  // a minute, so a killed app still loses at most a minute.
+  useEffect(() => {
+    if (state !== 'ok') return;
+    const IDLE = 15_000;
+    let lastAct = Date.now(), lastTick = Date.now(), acc = 0;
+    const act = () => { lastAct = Date.now(); };
+    const tick = () => {
+      const now = Date.now();
+      if (document.visibilityState === 'visible' && now - lastAct < IDLE) acc += Math.min(now - lastTick, IDLE);
+      lastTick = now;
+    };
+    const flush = () => { tick(); if (acc >= 1000) { track('time', { ms: Math.round(acc) }); acc = 0; } };
+    const onVis = () => { if (document.visibilityState === 'hidden') flush(); else { lastTick = Date.now(); act(); } };
+    const evs = ['pointerdown', 'scroll', 'keydown', 'touchstart'] as const;
+    evs.forEach((e) => window.addEventListener(e, act, { passive: true }));
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', flush);
+    const t1 = window.setInterval(tick, 1000);
+    const t2 = window.setInterval(flush, 60_000);
+    return () => {
+      flush();
+      evs.forEach((e) => window.removeEventListener(e, act));
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', flush);
+      window.clearInterval(t1); window.clearInterval(t2);
+    };
+  }, [state, track]);
+
   // Errors in the page itself: the watcher (/api/cron-zalety-watch) sends them to Sasha.
   useEffect(() => {
     let sent = 0;
