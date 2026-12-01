@@ -18,6 +18,7 @@ export const UI_EVENTS = [
   'cta_click',     // offer pressed (meta.offer)
   'week_switch',   // paid: archive week (meta.week)
   'sub_screen',    // subscribe screen shown
+  'sub_click',     // «Подписаться на канал» pressed (the card after the one open hit)
   'sub_retry',     // «Я подписался» pressed
   'js_error',      // window error / unhandled rejection (meta.msg)
   'api_error',     // a call to the cabinet failed (meta.status, path)

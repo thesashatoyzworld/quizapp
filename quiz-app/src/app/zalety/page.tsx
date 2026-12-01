@@ -21,7 +21,7 @@ type Ref = { link: string; invited: number; credited: number };
 type Data = {
   niches: Niche[]; choice: { niche: string | null; sub: string | null; custom: string | null; nextChange: string | null } | null;
   view: string | null; week: string | null; weeks: string[]; picks: Pick[];
-  more: number; paid: boolean; all: boolean; ref: Ref | null; offer: Offer | null;
+  more: number; paid: boolean; all: boolean; member: boolean; channel: string | null; ref: Ref | null; offer: Offer | null;
 };
 
 // A/B offer under the free top-3. One per person (the cabinet picks it by id); utm_medium tells them apart.
@@ -156,6 +156,28 @@ function PickCard({ p, onOpen, onTrack, subTitle }: { p: Pick; onOpen: (url: str
   );
 }
 
+/** Before the channel: one hit is open, the rest of the week waits behind the subscription. */
+function SubCard({ more, onSubscribe, onRetry, onSeen, busy, note }: { more: number; onSubscribe: () => void; onRetry: () => void; onSeen: () => void; busy: boolean; note: string | null }) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') { onSeen(); return; }
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); onSeen(); } }, { threshold: 0.5 });
+    io.observe(el);
+    return () => io.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <section className="zl-card zl-subcard" id="zl-subcard" ref={ref}>
+      <div className="zl-title">Ещё {more} {plural(more, 'залёт', 'залёта', 'залётов')} этой недели</div>
+      <p className="zl-p">Открываются подписчикам моего канала. Подпишись и нажми «Я подписался».</p>
+      <button type="button" className="zl-cta" onClick={onSubscribe}>Подписаться на канал</button>
+      <button type="button" className="zl-ghost" disabled={busy} onClick={onRetry}>{busy ? 'Проверяю…' : 'Я подписался'}</button>
+      {note && <div className="zl-error" role="status">{note}</div>}
+    </section>
+  );
+}
+
 function LockedCard({ more, onOpen }: { more: number; onOpen: () => void }) {
   return (
     <button type="button" className="zl-locked" onClick={onOpen}>
@@ -213,7 +235,8 @@ function ZaletyInner() {
   const [other, setOther] = useState(false);
   const [custom, setCustom] = useState('');
   const [saved, setSaved] = useState(false);
-  const [pending, setPending] = useState<string | null>(null);   // niche picked, its sub not yet
+  const [pending, setPending] = useState<string | null>(null);
+  const [subNote, setSubNote] = useState<string | null>(null);   // niche picked, its sub not yet
   const initData = useRef('');
   const tgRef = useRef<TelegramWebAppLike | null>(null);
 
@@ -321,7 +344,9 @@ function ZaletyInner() {
 
   const load = useCallback(async (extra: Record<string, string> = {}) => {
     const res = await fetch(`/api/cabinet/zalety${qs(extra)}`, { headers: headers(), credentials: 'same-origin', cache: 'no-store' });
+    const d = res.ok ? ((await res.clone().json().catch(() => null)) as Data | null) : null;
     await apply(res);
+    return d;
   }, [apply, headers, qs]);
 
   useEffect(() => {
@@ -535,7 +560,11 @@ function ZaletyInner() {
           {data.week && (
             <div className="zl-week">
               <span>Неделя от {ddmm(data.week)}</span>
-              {data.ref && !data.all && data.more > 0 ? (
+              {!data.member && data.more > 0 ? (
+                <button type="button" className="zl-link" onClick={() => document.getElementById('zl-subcard')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
+                  {data.picks.length} из {data.picks.length + data.more} · открыть все
+                </button>
+              ) : data.ref && !data.all && data.more > 0 ? (
                 <button type="button" className="zl-link" onClick={() => openRef('top')}>
                   {data.picks.length} из {data.picks.length + data.more} · открыть все
                 </button>
@@ -548,6 +577,18 @@ function ZaletyInner() {
             <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
             data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined} />)
+          )}
+          {!data.member && data.more > 0 && (
+            <SubCard more={data.more} onSubscribe={() => {
+              track('sub_click');
+              const tg = tgRef.current as (TelegramWebAppLike & { openTelegramLink?: (u: string) => void }) | null;
+              if (tg?.openTelegramLink) tg.openTelegramLink(channel); else window.open(channel, '_blank', 'noopener');
+            }} onRetry={() => {
+              track('sub_retry'); setBusy(true); setSubNote(null);
+              void load({ checked: '1' }).then((d) => {
+                if (d && (d as Data).member === false) setSubNote('Пока не вижу подписку. Подпишись на канал и нажми ещё раз.');
+              }).finally(() => setBusy(false));
+            }} onSeen={() => track('sub_screen', { more: data.more })} busy={busy} note={subNote} />
           )}
           {data.ref && !data.all && data.more > 0 && <LockedCard more={data.more} onOpen={() => openRef('bottom')} />}
           {data.ref && data.all && (

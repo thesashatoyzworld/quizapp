@@ -33,7 +33,9 @@ type Offer = (typeof OFFERS)[number];
 const fail = (status: number, code: string, error: string, extra: object = {}) =>
   NextResponse.json({ error, code, ...extra }, { status, headers: { 'Cache-Control': 'no-store' } });
 
-type Viewer = { id: number; paid: boolean; tiers: Record<string, number> };
+/** member: follows the channel (or paid). 01.12 Sasha: before the channel one hit is shown, «открыть больше» = subscribe. */
+type Viewer = { id: number; paid: boolean; member: boolean; tiers: Record<string, number> };
+const PREVIEW_PICKS = 1;
 
 async function gate(request: NextRequest): Promise<Viewer | NextResponse> {
   const id = verifiedViewer(request);
@@ -51,11 +53,12 @@ async function gate(request: NextRequest): Promise<Viewer | NextResponse> {
     console.error('[zalety] tiers failed:', err);
   }
   const paid = !asFree && uniqPaid(id, tiers);
+  let member = true;
   if (!paid) {
-    const member = asFree && q.get('checked') !== '1' ? false : await isChannelMember(id);
-    if (member === false) return fail(403, 'subscribe', 'Залёты бесплатные для подписчиков канала. Подпишись и вернись сюда.', { channel: UNIQ_CHANNEL_URL });
+    // unknown (Telegram did not answer) counts as a member: a hiccup must not hide the feed
+    member = (asFree && q.get('checked') !== '1' ? false : await isChannelMember(id)) !== false;
   }
-  return { id, paid, tiers };
+  return { id, paid, member, tiers };
 }
 
 /** One offer per person (by id), so the split stays stable. ?cta= forces one (Sasha's check, campaign links). */
@@ -79,13 +82,25 @@ async function view(v: Viewer, q: URLSearchParams) {
     if (w && weeks.includes(w)) week = w;
   }
   const found = viewNiche && week ? await picksFor(viewNiche, week, choice?.sub ?? null) : [];
-  const picks = all ? found : found.slice(0, FREE_PICKS);
+  const shown = all ? found.length : v.member ? FREE_PICKS : PREVIEW_PICKS;
+  const picks = found.slice(0, shown);
   return {
     niches, choice, view: viewNiche, week, weeks, picks,
-    more: all ? 0 : Math.max(0, found.length - FREE_PICKS),
-    paid: v.paid, all, ref,
-    offer: viewNiche ? pickOffer(v, q.get('cta')) : null,
+    more: Math.max(0, found.length - picks.length),
+    paid: v.paid, all, member: v.member, channel: v.member ? null : UNIQ_CHANNEL_URL,
+    ref: v.member ? ref : null,
+    offer: viewNiche && v.member ? pickOffer(v, q.get('cta')) : null,
   };
+}
+
+/** A friend counts once they picked a niche and follow the channel (in either order). */
+async function creditFriend(v: Viewer) {
+  if (!v.member) return;
+  const referrer = await creditZaletyFriend(v.id).catch(() => null);
+  if (!referrer) return;
+  await logZ(v.id, 'ref_credited', { referrer: String(referrer) });
+  await sendBotMessage(referrer, 'Друг засчитан: в «Залётах ниши» у тебя открылись все залёты твоей ниши, а не только 3.',
+    { inline_keyboard: [[{ text: 'Открыть залёты', web_app: { url: 'https://world.thesashatoyz.com/zalety' } }]] }, null).catch(() => {});
 }
 
 export async function GET(request: NextRequest) {
@@ -95,6 +110,7 @@ export async function GET(request: NextRequest) {
   try {
     const out = await view(v, q);
     if (out.choice?.niche && !q.get('week')) await countOpen(v.id).catch(() => {});
+    if (out.choice?.niche) await creditFriend(v);   // subscribed after picking the niche
     return NextResponse.json(out, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     console.error('[zalety] load failed:', err);
@@ -130,15 +146,7 @@ export async function POST(request: NextRequest) {
     if (niche && before?.niche !== niche) await logZ(v.id, before?.niche ? 'niche_change' : 'niche_pick', { niche, sub: sub ?? '', from: before?.niche ?? '' });
     else if (niche && sub && before?.sub !== sub) await logZ(v.id, before?.sub ? 'sub_change' : 'sub_pick', { niche, sub, from: before?.sub ?? '' });
     if (custom?.trim()) await logZ(v.id, 'custom_niche', { text: custom.trim() });
-    // A friend counts once they picked a niche (the gate already checked the channel).
-    if (niche) {
-      const referrer = await creditZaletyFriend(v.id).catch(() => null);
-      if (referrer) {
-        await logZ(v.id, 'ref_credited', { referrer: String(referrer) });
-        await sendBotMessage(referrer, 'Друг засчитан: в «Залётах ниши» у тебя открылись все залёты твоей ниши, а не только 3.',
-          { inline_keyboard: [[{ text: 'Открыть залёты', web_app: { url: 'https://world.thesashatoyz.com/zalety' } }]] }, null).catch(() => {});
-      }
-    }
+    if (niche) await creditFriend(v);
     return NextResponse.json(await view(v, new URLSearchParams()), { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     if (err instanceof ZaletyError) return fail(400, 'bad', err.message);
