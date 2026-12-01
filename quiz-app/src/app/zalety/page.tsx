@@ -54,6 +54,18 @@ type Track = (ev: string, meta?: Record<string, string | number | boolean>) => v
 
 /** Our own pages (landing, payment) open in the same Mini App window: tg.openLink would throw the
  *  person out to the external browser, away from Telegram and their login. */
+type Haptic = 'select' | 'light' | 'medium' | 'success' | 'error';
+/** Telegram vibration: selection for chips, light for taps, medium for the main action, success/error for results. */
+function haptic(tg: unknown, kind: Haptic) {
+  const h = (tg as { HapticFeedback?: { selectionChanged?: () => void; impactOccurred?: (s: string) => void; notificationOccurred?: (s: string) => void } } | null)?.HapticFeedback;
+  if (!h) return;
+  try {
+    if (kind === 'select') h.selectionChanged?.();
+    else if (kind === 'success' || kind === 'error') h.notificationOccurred?.(kind);
+    else h.impactOccurred?.(kind);
+  } catch { /* old client */ }
+}
+
 function goInside(url: string) {
   window.location.href = url;
 }
@@ -73,7 +85,7 @@ function OfferCard({ kind, onTrack }: { kind: Offer; onTrack: Track }) {
       <div className="zl-bar-in">
         <div className="zl-bar-txt"><b>{o.bar}</b>{o.barNote.length > 0 && <span>{o.barNote.map((n, i) => <Fragment key={n}>{i > 0 ? ' · ' : ''}<i>{n}</i></Fragment>)}</span>}</div>
         <a className="zl-bar-cta" href={o.url} target="_blank" rel="noopener"
-          onClick={(e) => { onTrack('cta_click', { offer: kind }); e.preventDefault(); goInside(o.url); }}>{o.barCta} →</a>
+          onClick={(e) => { haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'medium'); onTrack('cta_click', { offer: kind }); e.preventDefault(); goInside(o.url); }}>{o.barCta} →</a>
       </div>
     </aside>
   );
@@ -123,7 +135,7 @@ function PickCard({ p, onOpen, onTrack, subTitle }: { p: Pick; onOpen: (url: str
     io.observe(el);
     return () => io.disconnect();
   }, [p.code, p.pos, onTrack]);
-  const open = (where: string) => { onTrack('reel_open', { pos: p.pos, code: p.code, where }); onOpen(p.url); };
+  const open = (where: string) => { haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'light'); onTrack('reel_open', { pos: p.pos, code: p.code, where }); onOpen(p.url); };
   return (
     <article className="zl-pick" ref={ref}>
       <button type="button" className="zl-cover" onClick={() => open('cover')} aria-label={`Открыть рилс @${p.author}`}>
@@ -239,6 +251,7 @@ function ZaletyInner() {
   const [subNote, setSubNote] = useState<string | null>(null);   // niche picked, its sub not yet
   const initData = useRef('');
   const tgRef = useRef<TelegramWebAppLike | null>(null);
+  const [inTg, setInTg] = useState(false);
 
   const headers = useCallback((): Record<string, string> => ({
     'Content-Type': 'application/json',
@@ -257,14 +270,37 @@ function ZaletyInner() {
     void fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify({ ev, meta }), keepalive: true }).catch(() => {});
   }, [headers, qs]);
 
-  // Telegram's own back arrow on the referral screen.
+  // Telegram's own back arrow everywhere inside Telegram (our «‹ Кабинет» link only in a browser):
+  // referral screen → feed, sub step → niches, niche picker → feed, feed → cabinet.
   useEffect(() => {
     const bb = (tgRef.current as unknown as { BackButton?: { show: () => void; hide: () => void; onClick: (f: () => void) => void; offClick: (f: () => void) => void } } | null)?.BackButton;
     if (!bb) return;
-    const back = () => setView('main');
-    if (view === 'ref') { bb.show(); bb.onClick(back); } else bb.hide();
+    const back = () => {
+      haptic(tgRef.current, 'light');
+      if (view === 'ref') setView('main');
+      else if (pending) setPending(null);
+      else if (picking && data?.choice?.niche) setPicking(false);
+      else window.location.href = '/dostup';
+    };
+    bb.show(); bb.onClick(back);
     return () => { bb.offClick(back); };
-  }, [view]);
+  }, [view, pending, picking, inTg, data?.choice?.niche]);
+
+  // Light or dark like the person's Telegram (outside Telegram: like the phone); follows a change on the fly.
+  useEffect(() => {
+    const tg = tgRef.current as (TelegramWebAppLike & { colorScheme?: string; onEvent?: (e: string, f: () => void) => void; offEvent?: (e: string, f: () => void) => void; setHeaderColor?: (c: string) => void; setBackgroundColor?: (c: string) => void; setBottomBarColor?: (c: string) => void }) | null;
+    const applyTheme = () => {
+      let dark = false;
+      if (tg?.colorScheme) dark = tg.colorScheme === 'dark';
+      else { try { dark = window.matchMedia('(prefers-color-scheme: dark)').matches; } catch { /* light */ } }
+      document.documentElement.dataset.zlTheme = dark ? 'dark' : 'light';
+      const bg = dark ? '#1b1917' : '#f7f4f0';
+      try { tg?.setHeaderColor?.(bg); tg?.setBackgroundColor?.(bg); tg?.setBottomBarColor?.(dark ? '#25221f' : '#ffffff'); } catch { /* old client */ }
+    };
+    applyTheme();
+    tg?.onEvent?.('themeChanged', applyTheme);
+    return () => { tg?.offEvent?.('themeChanged', applyTheme); };
+  }, [inTg]);
 
   // Clarity tags: filter recordings by niche, tariff, offer variant and whether the referral opened everything.
   useEffect(() => {
@@ -355,7 +391,7 @@ function ZaletyInner() {
       const tg = await waitForTelegramWebApp();
       if (stop) return;
       tgRef.current = tg;
-      if (tg) { try { tg.ready(); tg.expand(); } catch { /* noop */ } }
+      if (tg) { try { tg.ready(); tg.expand(); } catch { /* noop */ } setInTg(true); }
       { const raw = (tg as unknown as { initData?: unknown } | null)?.initData; initData.current = typeof raw === 'string' ? raw : ''; }
       try { await load(); } catch (e) { track('api_error', { status: 0, msg: String((e as Error)?.message || e) }); if (!stop) setState('guest'); }
     })();
@@ -368,6 +404,7 @@ function ZaletyInner() {
     try {
       const res = await fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify(body) });
       await apply(res);
+      haptic(tgRef.current, res.ok ? 'success' : 'error');
       if (res.ok) {
         if (body.niche) { setPicking(false); setPending(null); setOther(false); window.scrollTo({ top: 0 }); }
         if (body.custom) { setSaved(true); setCustom(''); }
@@ -381,6 +418,7 @@ function ZaletyInner() {
   }
 
   function openRef(from: string) {
+    haptic(tgRef.current, 'light');
     track('ref_view', { from, more: data?.more ?? 0, all: !!data?.all });
     setView('ref'); setCopied(false); window.scrollTo({ top: 0 });
   }
@@ -433,7 +471,7 @@ function ZaletyInner() {
         onLoad={(e) => { (e.currentTarget as HTMLLinkElement).media = 'all'; }} />
 
       {view === 'main' && <header className="zl-top">
-        <a className="zl-back" href="/dostup">‹ Кабинет</a>
+        {!inTg && <a className="zl-back" href="/dostup">‹ Кабинет</a>}
         <div className="zl-brand">Залёты ниши</div>
         {choice && !picking ? (
           <div className="zl-nrow">
@@ -487,13 +525,13 @@ function ZaletyInner() {
               <button key={x.id} type="button"
                 disabled={busy || (locked && askNiche.id === choice?.id && !!data.choice?.sub && data.choice.sub !== x.id)}
                 className={`zl-chip${choice?.id === askNiche.id && data.choice?.sub === x.id ? ' zl-chip-on' : ''}`}
-                onClick={() => { void save({ niche: askNiche.id, sub: x.id }); }}>
+                onClick={() => { haptic(tgRef.current, 'select'); void save({ niche: askNiche.id, sub: x.id }); }}>
                 {x.title}
               </button>
             ))}
             <button type="button" disabled={busy || (locked && askNiche.id === choice?.id && !!data.choice?.sub && data.choice.sub !== ALL_SUBS)}
               className={`zl-chip zl-chip-other${choice?.id === askNiche.id && data.choice?.sub === ALL_SUBS ? ' zl-chip-on' : ''}`}
-              onClick={() => { void save({ niche: askNiche.id, sub: ALL_SUBS }); }}>
+              onClick={() => { haptic(tgRef.current, 'select'); void save({ niche: askNiche.id, sub: ALL_SUBS }); }}>
               Всё подряд
             </button>
           </div>
@@ -512,7 +550,7 @@ function ZaletyInner() {
             {data.niches.map((n) => (
               <button key={n.id} type="button" disabled={busy || (!!choice && !!data.choice?.nextChange && !data.paid && n.id !== choice.id)}
                 className={`zl-chip${choice?.id === n.id ? ' zl-chip-on' : ''}`}
-                onClick={() => pickNiche(n)}>
+                onClick={() => { haptic(tgRef.current, 'select'); pickNiche(n); }}>
                 {n.title}
               </button>
             ))}
@@ -601,6 +639,9 @@ function ZaletyInner() {
       <style>{`
         html, body {
           background: oklch(0.97 0.006 75) !important;
+        }
+        html[data-zl-theme="dark"], html[data-zl-theme="dark"] body { background: oklch(0.19 0.008 60) !important; }
+        html, body {
           height: auto !important; min-height: 100% !important;
           overflow-y: auto !important; position: static !important;
         }
@@ -609,13 +650,21 @@ function ZaletyInner() {
           --zl-muted: oklch(0.46 0.012 55); --zl-accent: oklch(0.60 0.19 52);
           --zl-accent-soft: oklch(0.93 0.04 52); --zl-surface: oklch(1 0 0);
           --zl-line: oklch(0.90 0.008 75); --zl-good: oklch(0.55 0.13 150); --zl-good-soft: oklch(0.95 0.04 150);
+          --zl-on-accent: oklch(1 0 0); --zl-bad: oklch(0.56 0.19 28); --zl-shadow: oklch(0.16 0.015 55 / 0.06);
           max-width: 540px; margin: 0 auto; padding: 26px 16px 60px;
           font-family: 'Manrope', system-ui, sans-serif; color: var(--zl-text);
           background: var(--zl-bg); min-height: 100svh;
         }
         .zl-wrap * { box-sizing: border-box; }
+        html[data-zl-theme="dark"] .zl-wrap {
+          --zl-bg: oklch(0.19 0.008 60); --zl-text: oklch(0.95 0.006 75);
+          --zl-muted: oklch(0.74 0.01 70); --zl-accent: oklch(0.70 0.17 52);
+          --zl-accent-soft: oklch(0.32 0.06 52); --zl-surface: oklch(0.235 0.009 60);
+          --zl-line: oklch(0.32 0.01 60); --zl-good: oklch(0.76 0.13 150); --zl-good-soft: oklch(0.30 0.05 150);
+          --zl-on-accent: oklch(0.16 0.015 55); --zl-bad: oklch(0.72 0.16 28); --zl-shadow: oklch(0 0 0 / 0.35);
+        }
         .zl-top { margin-bottom: 16px; }
-        .zl-back { display: inline-block; text-decoration: none; color: var(--zl-muted); font-size: 13px; font-weight: 600; margin-bottom: 10px; padding: 4px 0; }
+        .zl-back { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; color: var(--zl-muted); font-size: 14px; font-weight: 600; margin-bottom: 2px; }
         .zl-brand { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 28px; letter-spacing: -0.025em; line-height: 1.1; }
         .zl-sub { color: var(--zl-muted); font-size: 13px; margin-top: 5px; line-height: 1.4; text-wrap: pretty; }
         .zl-browser {
@@ -625,20 +674,20 @@ function ZaletyInner() {
         }
         .zl-card { background: var(--zl-surface); border: 1px solid var(--zl-line); border-radius: 18px; padding: 18px; margin-bottom: 12px; }
         .zl-title { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 20px; letter-spacing: -0.015em; margin: 0 0 6px; }
-        .zl-p { margin: 0 0 14px; font-size: 14px; line-height: 1.45; color: var(--zl-muted); text-wrap: pretty; }
+        .zl-p { margin: 0 0 14px; font-size: 15.5px; line-height: 1.45; color: var(--zl-muted); text-wrap: pretty; }
         .zl-alt { display: block; margin-top: 12px; color: var(--zl-accent); font-weight: 700; font-size: 14px; text-decoration: none; }
         .zl-tg-login { min-height: 48px; }
 
         .zl-chips { display: flex; flex-wrap: wrap; gap: 8px; }
         .zl-chip {
           min-height: 44px; padding: 0 15px; border-radius: 999px; cursor: pointer;
-          font-family: inherit; font-weight: 700; font-size: 14.5px; color: var(--zl-text);
+          font-family: inherit; font-weight: 700; font-size: 15px; color: var(--zl-text);
           background: var(--zl-bg); border: 1px solid var(--zl-line);
           transition: background-color .15s, border-color .15s, transform .1s;
         }
         .zl-chip:active { transform: scale(0.97); }
         .zl-chip:disabled { opacity: .6; cursor: default; }
-        .zl-chip-on { background: var(--zl-accent); border-color: var(--zl-accent); color: oklch(1 0 0); }
+        .zl-chip-on { background: var(--zl-accent); border-color: var(--zl-accent); color: var(--zl-on-accent); }
         .zl-chip-other { border-style: dashed; color: var(--zl-muted); }
         .zl-near { margin: 6px 0 0; font-size: 12.5px; font-weight: 600; color: var(--zl-muted); }
         .zl-chip-other.zl-chip-on { background: var(--zl-accent-soft); color: var(--zl-accent); border-color: var(--zl-accent); }
@@ -654,10 +703,10 @@ function ZaletyInner() {
           display: flex; align-items: center; justify-content: center; width: 100%; min-height: 50px;
           cursor: pointer; border-radius: 12px; font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 16px;
         }
-        .zl-cta { margin-top: 10px; border: none; background: var(--zl-accent); color: oklch(1 0 0); }
+        .zl-cta { margin-top: 10px; border: none; background: var(--zl-accent); color: var(--zl-on-accent); }
         .zl-cta:disabled { background: var(--zl-line); color: var(--zl-muted); cursor: default; }
         .zl-ghost { margin-top: 10px; background: none; border: 1px solid var(--zl-line); color: var(--zl-text); }
-        .zl-error { margin-top: 12px; color: oklch(0.56 0.19 28); font-size: 14px; font-weight: 600; }
+        .zl-error { margin-top: 12px; color: var(--zl-bad); font-size: 14px; font-weight: 600; }
 
         .zl-niche {
           display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -669,25 +718,25 @@ function ZaletyInner() {
           min-height: 40px; padding: 0 14px; border-radius: 10px; cursor: pointer; background: var(--zl-bg);
           border: 1px solid var(--zl-line); font-family: inherit; font-weight: 700; font-size: 13.5px; color: var(--zl-text);
         }
-        .zl-week { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; color: var(--zl-muted); margin: 0 2px 12px; }
-        .zl-nrow { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; }
+        .zl-week { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; color: var(--zl-muted); margin: 0 2px 12px; }
+        .zl-nrow { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
         .zl-nrow span { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 18px; letter-spacing: -0.01em; }
-        .zl-link { background: none; border: none; padding: 6px 0; cursor: pointer; font-family: inherit; font-weight: 700; font-size: 13.5px; color: var(--zl-accent); text-decoration: underline; text-underline-offset: 3px; }
+        .zl-link { background: none; border: none; padding: 0 2px; min-height: 44px; display: inline-flex; align-items: center; touch-action: manipulation; cursor: pointer; font-family: inherit; font-weight: 700; font-size: 13.5px; color: var(--zl-accent); text-decoration: underline; text-underline-offset: 3px; }
         .zl-wrap:has(.zl-bar) { padding-bottom: 120px; }
         .zl-bar {
           position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
           background: var(--zl-surface); border-top: 1px solid var(--zl-line);
           padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-          box-shadow: 0 -6px 20px oklch(0.16 0.015 55 / 0.06);
+          box-shadow: 0 -6px 20px var(--zl-shadow);
         }
         .zl-bar-in { max-width: 540px; margin: 0 auto; display: flex; align-items: center; gap: 12px; }
         .zl-bar-txt { flex: 1; min-width: 0; }
-        .zl-bar-txt b { display: block; font-size: 14px; line-height: 1.25; }
+        .zl-bar-txt b { display: block; font-size: 15px; line-height: 1.25; }
         .zl-bar-txt span { display: block; font-size: 12px; color: var(--zl-muted); margin-top: 2px; }
         .zl-bar-txt i { font-style: normal; white-space: nowrap; }
         .zl-bar-cta {
           flex: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 12px;
-          background: var(--zl-accent); color: oklch(0.99 0.005 75); text-decoration: none;
+          background: var(--zl-accent); color: var(--zl-on-accent); text-decoration: none;
           font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 15px; white-space: nowrap;
         }
 
@@ -696,7 +745,7 @@ function ZaletyInner() {
         .zl-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
         .zl-x {
           position: absolute; left: 12px; top: 12px; padding: 6px 10px; border-radius: 999px;
-          background: var(--zl-accent); color: oklch(1 0 0); font-family: 'Archivo', system-ui, sans-serif;
+          background: var(--zl-accent); color: var(--zl-on-accent); font-family: 'Archivo', system-ui, sans-serif;
           font-weight: 900; font-size: 15px; font-variant-numeric: tabular-nums;
         }
         .zl-body { padding: 16px; }
@@ -706,7 +755,7 @@ function ZaletyInner() {
         .zl-author { font-size: 13px; color: var(--zl-muted); margin-top: 3px; }
         .zl-block { margin-top: 14px; }
         .zl-h { font-size: 12px; font-weight: 800; letter-spacing: 0.02em; color: var(--zl-muted); margin-bottom: 4px; }
-        .zl-block p { margin: 0; font-size: 14.5px; line-height: 1.5; text-wrap: pretty; }
+        .zl-block p { margin: 0; font-size: 16px; line-height: 1.5; text-wrap: pretty; }
         .zl-zahod { padding: 12px 14px; border-radius: 12px; background: var(--zl-accent-soft); }
         .zl-zahod .zl-h { color: var(--zl-accent); }
         .zl-open {
@@ -725,7 +774,7 @@ function ZaletyInner() {
           min-height: 38px; padding: 0 12px; border-radius: 999px; cursor: pointer; font-family: inherit; font-weight: 700;
           font-size: 13.5px; background: var(--zl-bg); border: 1px solid var(--zl-line); color: var(--zl-text); font-variant-numeric: tabular-nums;
         }
-        .zl-wk-on { background: var(--zl-text); border-color: var(--zl-text); color: oklch(0.97 0.006 75); }
+        .zl-wk-on { background: var(--zl-text); border-color: var(--zl-text); color: var(--zl-bg); }
 
         .zl-ref { margin: 18px 0 0; padding: 16px; border-radius: 16px; background: var(--zl-surface); border: 1.5px dashed var(--zl-accent); }
         .zl-ref b { display: block; font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 17px; line-height: 1.25; text-wrap: balance; }
@@ -734,7 +783,7 @@ function ZaletyInner() {
         .zl-ref-done b { color: var(--zl-good); }
         .zl-unlock {
           display: flex; align-items: center; gap: 8px; width: 100%; min-height: 50px; margin: 0 0 10px; padding: 0 16px;
-          border: none; border-radius: 14px; cursor: pointer; background: var(--zl-text); color: oklch(0.97 0.006 75);
+          border: none; border-radius: 14px; cursor: pointer; background: var(--zl-text); color: var(--zl-bg);
           font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 15.5px; text-align: left;
         }
         .zl-unlock em { margin-left: auto; font-style: normal; font-family: 'Manrope', system-ui, sans-serif; font-weight: 700; font-size: 13px; opacity: .75; white-space: nowrap; }
@@ -752,7 +801,7 @@ function ZaletyInner() {
         .zl-steps li { counter-increment: s; position: relative; padding: 12px 14px 12px 52px; border-radius: 14px; background: var(--zl-surface); border: 1px solid var(--zl-line); }
         .zl-steps li::before {
           content: counter(s); position: absolute; left: 14px; top: 12px; width: 26px; height: 26px; border-radius: 50%;
-          display: grid; place-items: center; background: var(--zl-accent); color: oklch(1 0 0); font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 14px;
+          display: grid; place-items: center; background: var(--zl-accent); color: var(--zl-on-accent); font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 14px;
         }
         .zl-steps b { display: block; font-size: 15px; }
         .zl-steps span { display: block; font-size: 13.5px; color: var(--zl-muted); margin-top: 2px; }
@@ -762,14 +811,14 @@ function ZaletyInner() {
         .zl-refs-stat span { font-size: 12.5px; color: var(--zl-muted); }
         .zl-note { font-size: 13px; color: var(--zl-muted); margin: 10px 2px 0; }
         .zl-offer { margin: 0 0 12px; border: 1.5px solid var(--zl-text); border-radius: 14px; overflow: hidden; background: var(--zl-accent-soft); box-shadow: 4px 4px 0 var(--zl-text); }
-        .zl-offer-bar { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; background: var(--zl-text); color: oklch(0.95 0.01 75); font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; }
+        .zl-offer-bar { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; background: var(--zl-text); color: var(--zl-bg); font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; }
         .zl-offer-bar i { font-style: normal; opacity: .7; letter-spacing: 0.15em; }
         .zl-offer-body { padding: 14px 16px 12px; }
         .zl-offer h2 { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 18px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 8px; text-wrap: balance; }
         .zl-offer p { margin: 0 0 12px; font-size: 13.5px; line-height: 1.5; text-wrap: pretty; }
         .zl-offer-cta {
           display: flex; align-items: center; justify-content: center; min-height: 52px; border-radius: 12px;
-          background: var(--zl-accent); color: oklch(0.99 0.005 75); text-decoration: none;
+          background: var(--zl-accent); color: var(--zl-on-accent); text-decoration: none;
           font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 16px;
         }
         .zl-offer-cta:active { transform: translateY(1px); }
