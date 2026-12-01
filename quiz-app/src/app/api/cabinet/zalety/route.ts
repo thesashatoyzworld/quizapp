@@ -24,7 +24,8 @@ export const dynamic = 'force-dynamic';
 // tier 2-3, the 360 booking, admins): every reel plus past weeks (?week=). The hits cost nothing per
 // person (one weekly collection for everyone), so giving them away is the point: offers sell the next
 // step (make your own reel of it), never the list itself.
-// Until ZALETY_OPEN=1 only admins. Identity is signed only (x-tg-init-data or kb_session cookie).
+// Until ZALETY_OPEN=1 only admins and testers from ZALETY_TESTERS (comma-separated telegram ids, they
+// see it as an ordinary person would). Identity is signed only (x-tg-init-data or kb_session cookie).
 
 const OFFERS = ['potok', '360'] as const;
 type Offer = (typeof OFFERS)[number];
@@ -38,7 +39,8 @@ async function gate(request: NextRequest): Promise<Viewer | NextResponse> {
   const id = verifiedViewer(request);
   if (!id) return fail(401, 'auth', 'Войди через Telegram, чтобы открыть залёты.');
   const admin = UNIQ_ADMINS.has(id);
-  if (!admin && process.env.ZALETY_OPEN !== '1') return fail(403, 'closed', 'Раздел скоро откроется.');
+  const testers = (process.env.ZALETY_TESTERS ?? '').split(',').map((x) => Number(x.trim())).filter(Boolean);
+  if (!admin && !testers.includes(id) && process.env.ZALETY_OPEN !== '1') return fail(403, 'closed', 'Раздел скоро откроется.');
   const q = request.nextUrl.searchParams;
   // Sasha previewing as a person without a tariff: ?as=free (subscribe screen until ?checked=1).
   const asFree = admin && q.get('as') === 'free';
