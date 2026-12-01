@@ -12,12 +12,14 @@ const BOT_URL = 'https://t.me/testtoyzbot';
 // Microsoft Clarity is loaded for the whole site (components/ClarityTag); this page only adds tags.
 type ClarityFn = (...args: unknown[]) => void;
 
-type Niche = { id: string; title: string };
-type Pick = { pos: number; code: string; author: string; url: string; plays: number; median: number; x: number; posted: string | null; why: string; zahod: string };
+type Sub = { id: string; title: string };
+type Niche = { id: string; title: string; subs: Sub[] };
+type Pick = { pos: number; code: string; author: string; url: string; plays: number; median: number; x: number; posted: string | null; why: string; zahod: string; sub: string | null; near?: boolean };
+const ALL_SUBS = 'all';
 type Offer = 'potok' | '360';
 type Ref = { link: string; invited: number; credited: number };
 type Data = {
-  niches: Niche[]; choice: { niche: string | null; custom: string | null; nextChange: string | null } | null;
+  niches: Niche[]; choice: { niche: string | null; sub: string | null; custom: string | null; nextChange: string | null } | null;
   view: string | null; week: string | null; weeks: string[]; picks: Pick[];
   more: number; paid: boolean; all: boolean; ref: Ref | null; offer: Offer | null;
 };
@@ -106,7 +108,7 @@ function TelegramLoginButton() {
   return <div ref={ref} className="zl-tg-login" />;
 }
 
-function PickCard({ p, onOpen, onTrack }: { p: Pick; onOpen: (url: string) => void; onTrack: Track }) {
+function PickCard({ p, onOpen, onTrack, subTitle }: { p: Pick; onOpen: (url: string) => void; onTrack: Track; subTitle?: string }) {
   const ref = useRef<HTMLElement>(null);
   // One card_view per card and session: shows how far down people actually scroll.
   useEffect(() => {
@@ -135,6 +137,7 @@ function PickCard({ p, onOpen, onTrack }: { p: Pick; onOpen: (url: string) => vo
           <span>обычно у автора {views(p.median)}</span>
         </div>
         <div className="zl-author">@{p.author}{p.posted ? ` · ${ddmm(p.posted)}` : ''}</div>
+        {p.near && subTitle && <div className="zl-near">Соседнее направление: {subTitle.toLowerCase()}. Заход переносится</div>}
         {p.why && (
           <div className="zl-block">
             <div className="zl-h">Почему залетел</div>
@@ -210,6 +213,7 @@ function ZaletyInner() {
   const [other, setOther] = useState(false);
   const [custom, setCustom] = useState('');
   const [saved, setSaved] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);   // niche picked, its sub not yet
   const initData = useRef('');
   const tgRef = useRef<TelegramWebAppLike | null>(null);
 
@@ -334,13 +338,13 @@ function ZaletyInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function save(body: { niche?: string; custom?: string }) {
+  async function save(body: { niche?: string; sub?: string; custom?: string }) {
     setBusy(true); setMsg(null);
     try {
       const res = await fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify(body) });
       await apply(res);
       if (res.ok) {
-        if (body.niche) { setPicking(false); setOther(false); window.scrollTo({ top: 0 }); }
+        if (body.niche) { setPicking(false); setPending(null); setOther(false); window.scrollTo({ top: 0 }); }
         if (body.custom) { setSaved(true); setCustom(''); }
       }
     } catch (e) {
@@ -384,6 +388,16 @@ function ZaletyInner() {
   const choice = data?.choice?.niche ? data.niches.find((n) => n.id === data.choice?.niche) ?? null : null;
   const latest = data?.weeks?.[0] ?? data?.week ?? null;
   const showPicker = state === 'ok' && data && (!choice || picking);
+  const locked = !!data?.choice?.nextChange && !data?.paid;
+  // the niche whose sub is asked: picked just now in the picker, or the person's niche from before subs existed
+  const askNiche = pending ? data?.niches.find((n) => n.id === pending) ?? null
+    : choice && !picking && choice.subs.length > 0 && data?.choice?.sub === null ? choice : null;
+  const mySub = choice?.subs.find((x) => x.id === data?.choice?.sub) ?? null;
+  const subTitles = Object.fromEntries((choice?.subs ?? []).map((x) => [x.id, x.title]));
+  function pickNiche(n: Niche) {
+    if (n.subs.length === 0) { void save({ niche: n.id, sub: ALL_SUBS }); return; }
+    setPending(n.id); setMsg(null); track('picker', { step: 'sub', niche: n.id });
+  }
 
   return (
     <main className="zl-wrap">
@@ -398,7 +412,7 @@ function ZaletyInner() {
         <div className="zl-brand">Залёты ниши</div>
         {choice && !picking ? (
           <div className="zl-nrow">
-            <span>{choice.title}</span>
+            <span>{choice.title}{mySub ? ` · ${mySub.title.toLowerCase()}` : ''}</span>
             <button type="button" className="zl-link" onClick={() => {
               setPicking(true); setMsg(null);
               track(data?.choice?.nextChange && !data?.paid ? 'niche_blocked' : 'picker', { first: false });
@@ -439,7 +453,31 @@ function ZaletyInner() {
 
       {state === 'broken' && <div className="zl-card"><div className="zl-error" role="alert">{msg}</div></div>}
 
-      {showPicker && data && (
+      {askNiche && data && (
+        <section className="zl-card">
+          <div className="zl-title">А ты про что?</div>
+          <p className="zl-p">Сначала будут залёты твоего направления, потом остальные в нише «{askNiche.title}».</p>
+          <div className="zl-chips">
+            {askNiche.subs.map((x) => (
+              <button key={x.id} type="button"
+                disabled={busy || (locked && askNiche.id === choice?.id && !!data.choice?.sub && data.choice.sub !== x.id)}
+                className={`zl-chip${choice?.id === askNiche.id && data.choice?.sub === x.id ? ' zl-chip-on' : ''}`}
+                onClick={() => { void save({ niche: askNiche.id, sub: x.id }); }}>
+                {x.title}
+              </button>
+            ))}
+            <button type="button" disabled={busy || (locked && askNiche.id === choice?.id && !!data.choice?.sub && data.choice.sub !== ALL_SUBS)}
+              className={`zl-chip zl-chip-other${choice?.id === askNiche.id && data.choice?.sub === ALL_SUBS ? ' zl-chip-on' : ''}`}
+              onClick={() => { void save({ niche: askNiche.id, sub: ALL_SUBS }); }}>
+              Всё подряд
+            </button>
+          </div>
+          {pending && <button type="button" className="zl-ghost" onClick={() => setPending(null)}>‹ Другая ниша</button>}
+          {msg && <div className="zl-error" role="alert">{msg}</div>}
+        </section>
+      )}
+
+      {showPicker && data && !pending && (
         <section className="zl-card">
           <div className="zl-title">{choice ? 'Сменить нишу' : 'Какая у тебя ниша?'}</div>
           <p className="zl-p">{choice && data.choice?.nextChange && !data.paid
@@ -449,7 +487,7 @@ function ZaletyInner() {
             {data.niches.map((n) => (
               <button key={n.id} type="button" disabled={busy || (!!choice && !!data.choice?.nextChange && !data.paid && n.id !== choice.id)}
                 className={`zl-chip${choice?.id === n.id ? ' zl-chip-on' : ''}`}
-                onClick={() => { void save({ niche: n.id }); }}>
+                onClick={() => pickNiche(n)}>
                 {n.title}
               </button>
             ))}
@@ -470,7 +508,7 @@ function ZaletyInner() {
               )}
             </div>
           )}
-          {choice && picking && <button type="button" className="zl-ghost" onClick={() => setPicking(false)}>Оставить «{choice.title}»</button>}
+          {choice && picking && <button type="button" className="zl-ghost" onClick={() => { setPicking(false); setPending(null); }}>Оставить «{choice.title}»</button>}
           {msg && <div className="zl-error" role="alert">{msg}</div>}
         </section>
       )}
@@ -509,7 +547,7 @@ function ZaletyInner() {
           {data.picks.length === 0 ? (
             <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
-            data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} />)
+            data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined} />)
           )}
           {data.ref && !data.all && data.more > 0 && <LockedCard more={data.more} onOpen={() => openRef('bottom')} />}
           {data.ref && data.all && (
@@ -561,6 +599,7 @@ function ZaletyInner() {
         .zl-chip:disabled { opacity: .6; cursor: default; }
         .zl-chip-on { background: var(--zl-accent); border-color: var(--zl-accent); color: oklch(1 0 0); }
         .zl-chip-other { border-style: dashed; color: var(--zl-muted); }
+        .zl-near { margin: 6px 0 0; font-size: 12.5px; font-weight: 600; color: var(--zl-muted); }
         .zl-chip-other.zl-chip-on { background: var(--zl-accent-soft); color: var(--zl-accent); border-color: var(--zl-accent); }
         .zl-other { margin-top: 14px; }
         .zl-input {

@@ -78,7 +78,7 @@ async function view(v: Viewer, q: URLSearchParams) {
     const w = q.get('week');
     if (w && weeks.includes(w)) week = w;
   }
-  const found = viewNiche && week ? await picksFor(viewNiche, week) : [];
+  const found = viewNiche && week ? await picksFor(viewNiche, week, choice?.sub ?? null) : [];
   const picks = all ? found : found.slice(0, FREE_PICKS);
   return {
     niches, choice, view: viewNiche, week, weeks, picks,
@@ -104,7 +104,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const body = (await request.json().catch(() => ({}))) as { niche?: unknown; custom?: unknown; ev?: unknown; offer?: unknown; meta?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { niche?: unknown; sub?: unknown; custom?: unknown; ev?: unknown; offer?: unknown; meta?: unknown };
 
   // UI events from the page: {ev, meta}. Only the signed identity is checked, not the channel:
   // the subscribe screen itself must be counted. Unknown events are dropped.
@@ -121,12 +121,14 @@ export async function POST(request: NextRequest) {
   if (v instanceof NextResponse) return v;
 
   const niche = typeof body.niche === 'string' && body.niche ? body.niche : null;
+  const sub = typeof body.sub === 'string' && body.sub ? body.sub : null;
   const custom = typeof body.custom === 'string' ? body.custom : null;
   if (!niche && !custom?.trim()) return fail(400, 'empty', 'Выбери нишу или напиши свою.');
   try {
     const before = niche ? await getChoice(v.id) : null;
-    await saveChoice(v.id, niche, custom, v.paid);
-    if (niche && before?.niche !== niche) await logZ(v.id, before?.niche ? 'niche_change' : 'niche_pick', { niche, from: before?.niche ?? '' });
+    await saveChoice(v.id, niche, custom, v.paid, sub);
+    if (niche && before?.niche !== niche) await logZ(v.id, before?.niche ? 'niche_change' : 'niche_pick', { niche, sub: sub ?? '', from: before?.niche ?? '' });
+    else if (niche && sub && before?.sub !== sub) await logZ(v.id, before?.sub ? 'sub_change' : 'sub_pick', { niche, sub, from: before?.sub ?? '' });
     if (custom?.trim()) await logZ(v.id, 'custom_niche', { text: custom.trim() });
     // A friend counts once they picked a niche (the gate already checked the channel).
     if (niche) {

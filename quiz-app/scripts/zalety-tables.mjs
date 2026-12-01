@@ -64,6 +64,13 @@ CREATE TABLE IF NOT EXISTS zalety_referrals (
   credited_at  TIMESTAMP(3)
 );
 CREATE INDEX IF NOT EXISTS zalety_referrals_referrer ON zalety_referrals (referrer_id);
+
+-- 01.12 subs: what a person does inside the niche (nails inside beauty). The niche lists its subs,
+-- each pick says which sub it is about (null = all of the niche), a person's choice keeps theirs
+-- ('all' = «всё подряд», null = not asked yet).
+ALTER TABLE zalety_niches ADD COLUMN IF NOT EXISTS subs JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE zalety_picks ADD COLUMN IF NOT EXISTS sub TEXT;
+ALTER TABLE zalety_choice ADD COLUMN IF NOT EXISTS sub TEXT;
 `;
 
 const client = new pg.Client({ connectionString: process.env.DIRECT_URL || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
