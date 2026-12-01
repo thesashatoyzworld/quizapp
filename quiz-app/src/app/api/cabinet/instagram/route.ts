@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { GraphError, fetchRecentMedia, igViewer } from '@/lib/instagram/connect';
 
@@ -18,7 +18,8 @@ export async function GET(request: NextRequest) {
   const head = { identified: true, allowed: true, connected: true, username: c.username, connectedAt: c.connectedAt };
   try {
     const media = await fetchRecentMedia(c.igUserId, c.accessToken);
-    await prisma.instagramConnection.update({ where: { id: c.id }, data: { lastSyncAt: new Date(), lastError: null } });
+    // Bookkeeping after the response: the DB is far from the function, no need to make the student wait.
+    after(() => prisma.instagramConnection.update({ where: { id: c.id }, data: { lastSyncAt: new Date(), lastError: null } }).catch(() => {}));
     return NextResponse.json({ ...head, media });
   } catch (e) {
     const msg = (e as Error).message;

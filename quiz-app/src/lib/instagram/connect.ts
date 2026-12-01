@@ -208,29 +208,46 @@ async function insights(mediaId: string, token: string): Promise<Partial<Record<
   }
 }
 
-/** Last ~50 posts of the connected account with their numbers (enough reels and carousels for a usual level). */
+/**
+ * Last ~50 posts of the connected account with their numbers (enough reels and carousels
+ * for a usual level). One Graph call with insights as an expanded field (~3-4 s); if Graph
+ * rejects the expansion (a metric missing for some post), falls back to one insights call
+ * per post, 10 at a time.
+ */
 export async function fetchRecentMedia(igUserId: string, token: string, limit = 50): Promise<MediaStat[]> {
-  type M = { id: string; caption?: string; permalink?: string; timestamp: string; media_type: string; media_product_type?: string; like_count?: number; comments_count?: number };
-  const r = await graph<{ data: M[] }>(`${igUserId}/media`, {
-    fields: 'id,caption,permalink,timestamp,media_type,media_product_type,like_count,comments_count',
-    limit: String(limit),
-  }, token);
+  type Ins = { data?: { name: Metric; values?: { value: number }[]; total_value?: { value: number } }[] };
+  type M = { id: string; caption?: string; permalink?: string; timestamp: string; media_type: string; media_product_type?: string; like_count?: number; comments_count?: number; insights?: Ins };
+  const base = 'id,caption,permalink,timestamp,media_type,media_product_type,like_count,comments_count';
+  const toStat = (m: M, ins: Partial<Record<Metric, number>>): MediaStat => ({
+    id: m.id,
+    caption: (m.caption || '').slice(0, 300),
+    permalink: m.permalink ?? null,
+    timestamp: m.timestamp,
+    mediaType: m.media_type,
+    productType: m.media_product_type ?? null,
+    likes: m.like_count ?? null,
+    comments: m.comments_count ?? null,
+    insights: ins,
+  });
+
+  try {
+    const r = await graph<{ data: M[] }>(`${igUserId}/media`, {
+      fields: `${base},insights.metric(${METRICS.join(',')})`,
+      limit: String(limit),
+    }, token);
+    return r.data.map((m) => toStat(m, Object.fromEntries((m.insights?.data || []).map((d) => [d.name, d.values?.[0]?.value ?? d.total_value?.value ?? 0]))));
+  } catch (e) {
+    if (e instanceof GraphError && e.code === 190) throw e;
+    console.warn('[ig-connect] expanded insights failed, per post', (e as Error).message);
+  }
+
+  const r = await graph<{ data: M[] }>(`${igUserId}/media`, { fields: base, limit: String(limit) }, token);
   const out: MediaStat[] = [];
   // 10 at a time: all 50 insights calls in parallel trip Graph rate limits.
   for (let i = 0; i < r.data.length; i += 10) {
     const chunk = r.data.slice(i, i + 10);
     const vals = await Promise.all(chunk.map((m) => insights(m.id, token)));
-    chunk.forEach((m, j) => out.push({
-      id: m.id,
-      caption: (m.caption || '').slice(0, 300),
-      permalink: m.permalink ?? null,
-      timestamp: m.timestamp,
-      mediaType: m.media_type,
-      productType: m.media_product_type ?? null,
-      likes: m.like_count ?? null,
-      comments: m.comments_count ?? null,
-      insights: vals[j],
-    }));
+    chunk.forEach((m, j) => out.push(toStat(m, vals[j])));
   }
   return out;
 }
