@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
   const json = request.nextUrl.searchParams.get('json') === '1';
   const back = (reason: string) => json
     ? NextResponse.json({ error: reason }, { status: reason === 'login' ? 401 : 403 })
-    : NextResponse.redirect(new URL(`/optimizator?ig=error&reason=${reason}`, request.url));
+    : NextResponse.redirect(new URL(`/statistika?ig=error&reason=${reason}`, request.url));
   try {
     const v = await igViewer(request);
     if (!v.id) return back('login');

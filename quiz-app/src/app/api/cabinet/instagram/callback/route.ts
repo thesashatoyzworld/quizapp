@@ -14,7 +14,7 @@ const CABINET = (process.env.NEXT_PUBLIC_CABINET_URL || 'https://world.thesashat
 // dialog opens in an outside browser where the cabinet session may not exist.
 export async function GET(request: NextRequest) {
   const p = request.nextUrl.searchParams;
-  const back = (q: string) => NextResponse.redirect(`${CABINET}/optimizator?${q}`);
+  const back = (q: string) => NextResponse.redirect(`${CABINET}/statistika?${q}`);
   const fail = (reason: string) => back(`ig=error&reason=${reason}`);
 
   if (p.get('error')) {

@@ -189,6 +189,8 @@ export interface MediaStat {
   productType: string | null;
   likes: number | null;
   comments: number | null;
+  /** Cover image (reels: thumbnail_url, posts/carousels: media_url). Instagram CDN, expires after a while. */
+  thumb: string | null;
   insights: Partial<Record<Metric, number>>;
 }
 
@@ -216,8 +218,8 @@ async function insights(mediaId: string, token: string): Promise<Partial<Record<
  */
 export async function fetchRecentMedia(igUserId: string, token: string, limit = 50): Promise<MediaStat[]> {
   type Ins = { data?: { name: Metric; values?: { value: number }[]; total_value?: { value: number } }[] };
-  type M = { id: string; caption?: string; permalink?: string; timestamp: string; media_type: string; media_product_type?: string; like_count?: number; comments_count?: number; insights?: Ins };
-  const base = 'id,caption,permalink,timestamp,media_type,media_product_type,like_count,comments_count';
+  type M = { id: string; caption?: string; permalink?: string; timestamp: string; media_type: string; media_product_type?: string; like_count?: number; comments_count?: number; thumbnail_url?: string; media_url?: string; insights?: Ins };
+  const base = 'id,caption,permalink,timestamp,media_type,media_product_type,like_count,comments_count,thumbnail_url,media_url';
   const toStat = (m: M, ins: Partial<Record<Metric, number>>): MediaStat => ({
     id: m.id,
     caption: (m.caption || '').slice(0, 300),
@@ -227,6 +229,7 @@ export async function fetchRecentMedia(igUserId: string, token: string, limit = 
     productType: m.media_product_type ?? null,
     likes: m.like_count ?? null,
     comments: m.comments_count ?? null,
+    thumb: m.thumbnail_url ?? (m.media_type === 'VIDEO' ? null : m.media_url ?? null),
     insights: ins,
   });
 
@@ -250,6 +253,19 @@ export async function fetchRecentMedia(igUserId: string, token: string, limit = 
     chunk.forEach((m, j) => out.push(toStat(m, vals[j])));
   }
   return out;
+}
+
+export interface IgProfile { followers: number | null; picture: string | null }
+
+/** Followers and avatar of the connected account; null fields if Graph does not give them. */
+export async function fetchProfile(igUserId: string, token: string): Promise<IgProfile> {
+  try {
+    const r = await graph<{ followers_count?: number; profile_picture_url?: string }>(igUserId, { fields: 'followers_count,profile_picture_url' }, token);
+    return { followers: r.followers_count ?? null, picture: r.profile_picture_url ?? null };
+  } catch (e) {
+    if (e instanceof GraphError && e.code === 190) throw e;
+    return { followers: null, picture: null };
+  }
 }
 
 // ─── Meta callbacks (data deletion, deauthorize) ───

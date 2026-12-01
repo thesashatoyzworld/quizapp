@@ -5,7 +5,6 @@ import { waitForTelegramWebApp } from '@/lib/telegram-ready';
 import { trackSection } from '@/lib/cabinet-track';
 import OpenInBrowser from '@/components/OpenInBrowser';
 import { BLOCKS_CSS, NachalaBlock, StatsBlock } from './blocks';
-import InstagramBlock from './InstagramBlock';
 import {
   DEMAND_STATUS, FORMAT_NAME, REASON_ANSWER, SCRIPT_MAX, SCRIPT_MIN, SHARE_KIND, firstLine, ladderVerdict, sourceUrl,
   type DemandLink, type Ladder, type ViewerReason, type HistoryItem, type SavedRun, type Shans, type StudentAnalysis,
@@ -957,7 +956,12 @@ function OptimizatorInner() {
 
           {run && <Feedback initData={initData.current} runId={run.id || null} />}
 
-          {!run && tier >= 2 && <InstagramBlock initData={initData.current} />}
+          {!run && tier >= 2 && (
+            <a className="op-card op-stat-link" href="/statistika">
+              <span><b>Моя статистика</b><span>Залёты, обычный уровень и что сохраняют в твоём Instagram</span></span>
+              <span aria-hidden>→</span>
+            </a>
+          )}
 
           {!run && items.length > 0 && (
             <section className="op-history">
@@ -1014,6 +1018,12 @@ function OptimizatorInner() {
           background: var(--op-surface); border: 1px solid var(--op-line);
           border-radius: 18px; padding: 18px; margin-bottom: 12px;
         }
+        .op-stat-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; text-decoration: none; color: var(--op-text); }
+        .op-stat-link > span:first-child { display: grid; gap: 3px; }
+        .op-stat-link b { font-size: 15px; }
+        .op-stat-link span span { font-size: 13px; color: var(--op-muted); }
+        .op-stat-link:hover b, .op-stat-link:hover > span:last-child { color: var(--op-accent); }
+        .op-stat-link > span:last-child { font-size: 20px; color: var(--op-muted); }
         .op-label { font-size: 12px; font-weight: 700; color: var(--op-muted); letter-spacing: 0.01em; margin-bottom: 7px; display: block; }
         .op-eyebrow { font-size: 12px; font-weight: 700; color: var(--op-accent); letter-spacing: 0.01em; }
         .op-h2 { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 18px; letter-spacing: -0.015em; margin: 0 0 10px; }

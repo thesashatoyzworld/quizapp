@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { GraphError, fetchRecentMedia, igViewer } from '@/lib/instagram/connect';
+import { GraphError, fetchProfile, fetchRecentMedia, igViewer } from '@/lib/instagram/connect';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -17,10 +17,10 @@ export async function GET(request: NextRequest) {
 
   const head = { identified: true, allowed: true, connected: true, username: c.username, connectedAt: c.connectedAt };
   try {
-    const media = await fetchRecentMedia(c.igUserId, c.accessToken);
+    const [media, profile] = await Promise.all([fetchRecentMedia(c.igUserId, c.accessToken), fetchProfile(c.igUserId, c.accessToken)]);
     // Bookkeeping after the response: the DB is far from the function, no need to make the student wait.
     after(() => prisma.instagramConnection.update({ where: { id: c.id }, data: { lastSyncAt: new Date(), lastError: null } }).catch(() => {}));
-    return NextResponse.json({ ...head, media });
+    return NextResponse.json({ ...head, ...profile, media });
   } catch (e) {
     const msg = (e as Error).message;
     console.error('[ig-connect] stats failed', v.id, msg);

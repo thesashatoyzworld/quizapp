@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 // Entry for Meta App Review reviewers, who have no Telegram:
 //   GET /api/cabinet/instagram/review?key=<STATS_REVIEW_KEY>
 // Logs in as the fixed demo account STATS_REVIEW_TG_ID through the normal
-// browser flow (ticket → /api/cabinet/open → kb_session) and opens /optimizator.
+// browser flow (ticket → /api/cabinet/open → kb_session) and opens /statistika.
 // The demo account owns no student data; it sees only its own Instagram block.
 export async function GET(request: NextRequest) {
   const want = process.env.STATS_REVIEW_KEY || '';
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
   if (!secret) return NextResponse.json({ error: 'server misconfigured' }, { status: 500 });
   const url = new URL('/api/cabinet/open', request.nextUrl.origin);
   url.searchParams.set('ticket', signTicket(demo, secret));
-  url.searchParams.set('to', '/optimizator');
+  url.searchParams.set('to', '/statistika');
   console.log('[ig-connect] review entry used');
   return NextResponse.redirect(url);
 }
