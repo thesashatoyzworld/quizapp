@@ -274,7 +274,7 @@ function ZaletyInner() {
   // referral screen → feed, sub step → niches, niche picker → feed, feed → cabinet.
   useEffect(() => {
     const bb = (tgRef.current as unknown as { BackButton?: { show: () => void; hide: () => void; onClick: (f: () => void) => void; offClick: (f: () => void) => void } } | null)?.BackButton;
-    if (!bb) return;
+    if (!bb || !inTg) return;
     const back = () => {
       haptic(tgRef.current, 'light');
       if (view === 'ref') setView('main');
@@ -291,7 +291,7 @@ function ZaletyInner() {
     const tg = tgRef.current as (TelegramWebAppLike & { colorScheme?: string; onEvent?: (e: string, f: () => void) => void; offEvent?: (e: string, f: () => void) => void; setHeaderColor?: (c: string) => void; setBackgroundColor?: (c: string) => void; setBottomBarColor?: (c: string) => void }) | null;
     const applyTheme = () => {
       let dark = false;
-      if (tg?.colorScheme) dark = tg.colorScheme === 'dark';
+      if (inTg && tg?.colorScheme) dark = tg.colorScheme === 'dark';
       else { try { dark = window.matchMedia('(prefers-color-scheme: dark)').matches; } catch { /* light */ } }
       document.documentElement.dataset.zlTheme = dark ? 'dark' : 'light';
       const bg = dark ? '#1b1917' : '#f7f4f0';
@@ -391,8 +391,10 @@ function ZaletyInner() {
       const tg = await waitForTelegramWebApp();
       if (stop) return;
       tgRef.current = tg;
-      if (tg) { try { tg.ready(); tg.expand(); } catch { /* noop */ } setInTg(true); }
+      if (tg) { try { tg.ready(); tg.expand(); } catch { /* noop */ } }
       { const raw = (tg as unknown as { initData?: unknown } | null)?.initData; initData.current = typeof raw === 'string' ? raw : ''; }
+      // telegram-web-app.js loads in a plain browser too (colorScheme 'light', no initData): only signed data means Telegram
+      setInTg(!!initData.current);
       try { await load(); } catch (e) { track('api_error', { status: 0, msg: String((e as Error)?.message || e) }); if (!stop) setState('guest'); }
     })();
     return () => { stop = true; };
