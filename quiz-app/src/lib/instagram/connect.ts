@@ -208,17 +208,17 @@ async function insights(mediaId: string, token: string): Promise<Partial<Record<
   }
 }
 
-/** Last ~25 posts of the connected account with their numbers. */
-export async function fetchRecentMedia(igUserId: string, token: string, limit = 25): Promise<MediaStat[]> {
+/** Last ~50 posts of the connected account with their numbers (enough reels and carousels for a usual level). */
+export async function fetchRecentMedia(igUserId: string, token: string, limit = 50): Promise<MediaStat[]> {
   type M = { id: string; caption?: string; permalink?: string; timestamp: string; media_type: string; media_product_type?: string; like_count?: number; comments_count?: number };
   const r = await graph<{ data: M[] }>(`${igUserId}/media`, {
     fields: 'id,caption,permalink,timestamp,media_type,media_product_type,like_count,comments_count',
     limit: String(limit),
   }, token);
   const out: MediaStat[] = [];
-  // 5 at a time: 25 insights calls in parallel trip Graph rate limits.
-  for (let i = 0; i < r.data.length; i += 5) {
-    const chunk = r.data.slice(i, i + 5);
+  // 10 at a time: all 50 insights calls in parallel trip Graph rate limits.
+  for (let i = 0; i < r.data.length; i += 10) {
+    const chunk = r.data.slice(i, i + 10);
     const vals = await Promise.all(chunk.map((m) => insights(m.id, token)));
     chunk.forEach((m, j) => out.push({
       id: m.id,
