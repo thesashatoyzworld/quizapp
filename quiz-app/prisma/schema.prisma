@@ -1931,3 +1931,32 @@ model AdminBoard {
 
   @@map("admin_board")
 }
+
+/// Наборы референсов для отбора «нравится / не нравится» (/admin/referensy).
+model AdminRefSet {
+  slug      String   @id
+  title     String
+  intro     String   @default("")
+  /// [{code, title, descr, example}] — группы в порядке показа
+  groups    Json     @default("[]")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("admin_ref_set")
+}
+
+model AdminRef {
+  id      String    @id
+  setSlug String    @map("set_slug")
+  grp     String
+  sort    Int       @default(0)
+  source  String    @default("")
+  link    String    @default("")
+  mime    String    @default("image/jpeg")
+  img     Bytes
+  /// 1 нравится, -1 не нравится, null не отмечено
+  vote    Int?
+  votedAt DateTime? @map("voted_at")
+
+  @@index([setSlug, grp, sort])
+  @@map("admin_ref")
+}

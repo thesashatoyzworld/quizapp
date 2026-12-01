@@ -10,6 +10,7 @@ const NAV_LINKS = [
   { href: '/admin/treker', label: 'Трекер' },
   { href: '/admin/skhema', label: 'Схемы' },
   { href: '/admin/idei', label: 'Идеи' },
+  { href: '/admin/referensy', label: 'Референсы' },
   { href: '/admin/roadmaps', label: 'Карты клиентов' },
   { href: '/admin/reels', label: 'Ролики' },
   { href: '/admin/studio', label: 'Студия' },
