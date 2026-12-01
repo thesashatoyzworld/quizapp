@@ -34,7 +34,7 @@ const fail = (status: number, code: string, error: string, extra: object = {}) =
   NextResponse.json({ error, code, ...extra }, { status, headers: { 'Cache-Control': 'no-store' } });
 
 /** member: follows the channel (or paid). 01.12 Sasha: before the channel one hit is shown, «открыть больше» = subscribe. */
-type Viewer = { id: number; paid: boolean; member: boolean; tiers: Record<string, number> };
+type Viewer = { id: number; admin: boolean; paid: boolean; member: boolean; tiers: Record<string, number> };
 const PREVIEW_PICKS = 1;
 
 async function gate(request: NextRequest): Promise<Viewer | NextResponse> {
@@ -58,7 +58,7 @@ async function gate(request: NextRequest): Promise<Viewer | NextResponse> {
     // unknown (Telegram did not answer) counts as a member: a hiccup must not hide the feed
     member = (asFree && q.get('checked') !== '1' ? false : await isChannelMember(id)) !== false;
   }
-  return { id, paid, member, tiers };
+  return { id, admin, paid, member, tiers };
 }
 
 /** One offer per person (by id), so the split stays stable. ?cta= forces one (Sasha's check, campaign links). */
@@ -71,7 +71,7 @@ function pickOffer(v: Viewer, forced: string | null): Offer | null {
 }
 
 async function view(v: Viewer, q: URLSearchParams) {
-  const [niches, choice, latest, ref] = await Promise.all([listNiches(), getChoice(v.id), latestWeek(), v.paid ? null : zaletyRefStats(v.id)]);
+  const [niches, choice, latest, ref] = await Promise.all([listNiches(), getChoice(v.id), latestWeek(), v.paid && !v.admin ? null : zaletyRefStats(v.id)]);
   const viewNiche = choice?.niche ?? null;
   const all = v.paid || (ref?.credited ?? 0) > 0;
   let week = latest;
@@ -87,7 +87,8 @@ async function view(v: Viewer, q: URLSearchParams) {
   return {
     niches, choice, view: viewNiche, week, weeks, picks,
     more: Math.max(0, found.length - picks.length),
-    paid: v.paid, all, member: v.member, channel: v.member ? null : UNIQ_CHANNEL_URL,
+    // admins (Sasha) change the niche any time, also in the ?as=free preview
+    paid: v.paid, unlocked: v.paid || v.admin, all, member: v.member, channel: v.member ? null : UNIQ_CHANNEL_URL,
     ref: v.member ? ref : null,
     offer: viewNiche && v.member ? pickOffer(v, q.get('cta')) : null,
   };
@@ -142,12 +143,12 @@ export async function POST(request: NextRequest) {
   if (!niche && !custom?.trim()) return fail(400, 'empty', 'Выбери нишу или напиши свою.');
   try {
     const before = niche ? await getChoice(v.id) : null;
-    await saveChoice(v.id, niche, custom, v.paid, sub);
+    await saveChoice(v.id, niche, custom, v.paid || v.admin, sub);
     if (niche && before?.niche !== niche) await logZ(v.id, before?.niche ? 'niche_change' : 'niche_pick', { niche, sub: sub ?? '', from: before?.niche ?? '' });
     else if (niche && sub && before?.sub !== sub) await logZ(v.id, before?.sub ? 'sub_change' : 'sub_pick', { niche, sub, from: before?.sub ?? '' });
     if (custom?.trim()) await logZ(v.id, 'custom_niche', { text: custom.trim() });
     if (niche) await creditFriend(v);
-    return NextResponse.json(await view(v, new URLSearchParams()), { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json(await view(v, request.nextUrl.searchParams), { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     if (err instanceof ZaletyError) return fail(400, 'bad', err.message);
     console.error('[zalety] save failed:', err);

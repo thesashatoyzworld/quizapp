@@ -21,7 +21,7 @@ type Ref = { link: string; invited: number; credited: number };
 type Data = {
   niches: Niche[]; choice: { niche: string | null; sub: string | null; custom: string | null; nextChange: string | null } | null;
   view: string | null; week: string | null; weeks: string[]; picks: Pick[];
-  more: number; paid: boolean; all: boolean; member: boolean; channel: string | null; ref: Ref | null; offer: Offer | null;
+  more: number; paid: boolean; unlocked?: boolean; all: boolean; member: boolean; channel: string | null; ref: Ref | null; offer: Offer | null;
 };
 
 // A/B offer under the free top-3. One per person (the cabinet picks it by id); utm_medium tells them apart.
@@ -258,9 +258,11 @@ function ZaletyInner() {
     ...(initData.current ? { 'x-tg-init-data': initData.current } : {}),
   }), []);
 
+  const checked = useRef(false);
   const qs = useCallback((extra: Record<string, string> = {}) => {
     const p = new URLSearchParams(extra);
     if (previewAs()) p.set('as', 'free');
+    if (checked.current) p.set('checked', '1');   // «Я подписался» pressed: keep it for every later call
     // ?cta=potok|360|full on the page URL forces an offer (Sasha's check, campaign links).
     try { const c = new URLSearchParams(window.location.search).get('cta'); if (c) p.set('cta', c); } catch { /* noop */ }
     return p.toString() ? `?${p}` : '';
@@ -379,6 +381,7 @@ function ZaletyInner() {
   }, [data, track]);
 
   const load = useCallback(async (extra: Record<string, string> = {}) => {
+    if (extra.checked) checked.current = true;
     const res = await fetch(`/api/cabinet/zalety${qs(extra)}`, { headers: headers(), credentials: 'same-origin', cache: 'no-store' });
     const d = res.ok ? ((await res.clone().json().catch(() => null)) as Data | null) : null;
     await apply(res);
@@ -453,7 +456,7 @@ function ZaletyInner() {
   const choice = data?.choice?.niche ? data.niches.find((n) => n.id === data.choice?.niche) ?? null : null;
   const latest = data?.weeks?.[0] ?? data?.week ?? null;
   const showPicker = state === 'ok' && data && (!choice || picking);
-  const locked = !!data?.choice?.nextChange && !data?.paid;
+  const locked = !!data?.choice?.nextChange && !data?.unlocked;
   // the niche whose sub is asked: picked just now in the picker, or the person's niche from before subs existed
   const askNiche = pending ? data?.niches.find((n) => n.id === pending) ?? null
     : choice && !picking && choice.subs.length > 0 && data?.choice?.sub === null ? choice : null;
@@ -480,7 +483,7 @@ function ZaletyInner() {
             <span>{choice.title}{mySub ? ` · ${mySub.title.toLowerCase()}` : ''}</span>
             <button type="button" className="zl-link" onClick={() => {
               setPicking(true); setMsg(null);
-              track(data?.choice?.nextChange && !data?.paid ? 'niche_blocked' : 'picker', { first: false });
+              track(data?.choice?.nextChange && !data?.unlocked ? 'niche_blocked' : 'picker', { first: false });
             }}>сменить</button>
           </div>
         ) : (
@@ -545,12 +548,12 @@ function ZaletyInner() {
       {showPicker && data && !pending && (
         <section className="zl-card">
           <div className="zl-title">{choice ? 'Сменить нишу' : 'Какая у тебя ниша?'}</div>
-          <p className="zl-p">{choice && data.choice?.nextChange && !data.paid
+          <p className="zl-p">{choice && data.choice?.nextChange && !data.unlocked
             ? `Сменить нишу можно будет ${ddmm(data.choice.nextChange)}. Пока остаётся «${choice.title}».`
             : 'Выбери один раз, дальше залёты будут приходить по ней. Менять можно раз в 30 дней.'}</p>
           <div className="zl-chips">
             {data.niches.map((n) => (
-              <button key={n.id} type="button" disabled={busy || (!!choice && !!data.choice?.nextChange && !data.paid && n.id !== choice.id)}
+              <button key={n.id} type="button" disabled={busy || (!!choice && !!data.choice?.nextChange && !data.unlocked && n.id !== choice.id)}
                 className={`zl-chip${choice?.id === n.id ? ' zl-chip-on' : ''}`}
                 onClick={() => { haptic(tgRef.current, 'select'); pickNiche(n); }}>
                 {n.title}
