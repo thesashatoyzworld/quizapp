@@ -87,8 +87,8 @@ async function view(v: Viewer, q: URLSearchParams) {
   return {
     niches, choice, view: viewNiche, week, weeks, picks,
     more: Math.max(0, found.length - picks.length),
-    // admins (Sasha) change the niche any time, also in the ?as=free preview
-    paid: v.paid, unlocked: v.paid || v.admin, all, member: v.member, channel: v.member ? null : UNIQ_CHANNEL_URL,
+    // 02.12 Sasha: the niche changes freely for everyone («пусть пользуются»), the lock stays off
+    paid: v.paid, unlocked: true, all, member: v.member, channel: v.member ? null : UNIQ_CHANNEL_URL,
     ref: v.member ? ref : null,
     offer: viewNiche && v.member ? pickOffer(v, q.get('cta')) : null,
   };
@@ -143,7 +143,7 @@ export async function POST(request: NextRequest) {
   if (!niche && !custom?.trim()) return fail(400, 'empty', 'Выбери нишу или напиши свою.');
   try {
     const before = niche ? await getChoice(v.id) : null;
-    await saveChoice(v.id, niche, custom, v.paid || v.admin, sub);
+    await saveChoice(v.id, niche, custom, true, sub);
     if (niche && before?.niche !== niche) await logZ(v.id, before?.niche ? 'niche_change' : 'niche_pick', { niche, sub: sub ?? '', from: before?.niche ?? '' });
     else if (niche && sub && before?.sub !== sub) await logZ(v.id, before?.sub ? 'sub_change' : 'sub_pick', { niche, sub, from: before?.sub ?? '' });
     if (custom?.trim()) await logZ(v.id, 'custom_niche', { text: custom.trim() });
