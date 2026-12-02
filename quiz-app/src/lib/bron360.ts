@@ -14,7 +14,8 @@ import { CATALOG } from '@/lib/catalog';
 import { grantAccess } from '@/lib/access';
 import { UNIQ_ADMINS } from '@/lib/uniq/access';
 import {
-  CHAIN, OPT_OUT_BUTTON, ROADMAP_URL, paidText, paidTextNoIntake, START_BUTTON,
+  CHAIN, OPT_OUT_BUTTON, ROADMAP_URL, paidText, paidTextNoIntake, START_BUTTON, POTOK_BUTTON, ZALETY_BUTTON,
+  INTAKE_INVITE_TEXT, INTAKE_REMIND_TEXT,
   UNIQ_OPEN_TEXT, UNIQ_BUTTON, OPT_OPEN_TEXT, OPT_BUTTON, BRON_SEATS,
 } from '@/content/bron360';
 
@@ -38,6 +39,8 @@ const EV = {
   paid: 'bron360_paid',
   uniq: 'bron360_uniq_sent',
   opt: 'bron360_opt_sent',
+  invite: 'bron360_intake_invite',
+  remind: 'bron360_intake_remind',
 } as const;
 
 /** Когда начинается цепочка. Нет переменной = цепочка не идёт (включает Саша). */
@@ -186,16 +189,22 @@ export async function onBronPaid(tg: number, orderId: string, amount: number, us
 
   const seat = (await seatOf(tg)) ?? (await seatsTaken());
 
+  // 02.12 Sasha: «Поток Спроса» сразу после брони (навсегда, как при покупке за 1 490).
+  await grantAccess({ product: CATALOG.potok_sprosa, telegramId: tg, source: orderId })
+    .catch((e) => console.error('[bron360] potok grant failed:', e));
+  const openKb = { inline_keyboard: [[{ text: POTOK_BUTTON, web_app: { url: `${CABINET}/potok` } }], [{ text: ZALETY_BUTTON, web_app: { url: `${CABINET}/zalety` } }]] };
+
   // Интервью: трек '360'. Если у человека уже есть анкета (ученик т2/т3), второй не заводим.
   const { ensureIntake } = await import('@/lib/intake');
   const existing = await prisma.intake.findUnique({ where: { telegramId: BigInt(tg) }, select: { id: true, track: true, status: true } });
   const fresh = !existing || (existing.track === '360' && existing.status !== 'done');
   if (!existing) await ensureIntake(tg, username ?? null, null, undefined, '360');
 
+  // Интервью не сразу: через 2 дня (крон), сначала человек смотрит «Поток Спроса».
   if (fresh) {
-    await sendBotMessage(tg, paidText(seat), { inline_keyboard: [[{ text: START_BUTTON, callback_data: 'intake:start' }]] }, null, 'bron360');
+    await sendBotMessage(tg, paidText(seat), openKb, null, 'bron360');
   } else {
-    await sendBotMessage(tg, paidTextNoIntake(seat), undefined, null, 'bron360');
+    await sendBotMessage(tg, paidTextNoIntake(seat), openKb, null, 'bron360');
     await sendUniqOpen(tg);
   }
 
@@ -222,10 +231,30 @@ export async function sendOptOpen(tg: number): Promise<void> {
   if (r.ok) await prisma.event.create({ data: { type: EV.opt, source: 'bron360', telegramId: BigInt(tg) } });
 }
 
+/** Через 2 дня после брони: приглашение на интервью; через сутки после него, если не начал, одно напоминание.
+ *  Только тем, у кого анкета трека 360 и она ещё не начата. */
+async function sendIntakeInvite(tg: number, now: Date): Promise<'invite' | 'remind' | null> {
+  const intake = await prisma.intake.findUnique({ where: { telegramId: BigInt(tg) }, select: { track: true, status: true } });
+  if (!intake || intake.track !== '360' || intake.status !== 'invited') return null;
+  const kb = { inline_keyboard: [[{ text: START_BUTTON, callback_data: 'intake:start' }]] };
+  const invited = await prisma.event.findFirst({ where: { type: EV.invite, telegramId: BigInt(tg) }, select: { createdAt: true } });
+  if (!invited) {
+    const r = await sendBotMessage(tg, INTAKE_INVITE_TEXT, kb, null, 'bron360');
+    if (r.ok) { await prisma.event.create({ data: { type: EV.invite, source: 'bron360', telegramId: BigInt(tg) } }); return 'invite'; }
+    return null;
+  }
+  if (now.getTime() - invited.createdAt.getTime() < DAY - 4 * 3600_000) return null;
+  const reminded = await prisma.event.findFirst({ where: { type: EV.remind, telegramId: BigInt(tg) }, select: { id: true } });
+  if (reminded) return null;
+  const r = await sendBotMessage(tg, INTAKE_REMIND_TEXT, kb, null, 'bron360');
+  if (r.ok) { await prisma.event.create({ data: { type: EV.remind, source: 'bron360', telegramId: BigInt(tg) } }); return 'remind'; }
+  return null;
+}
+
 // ── крон ──────────────────────────────────────────────────
 
 export async function runBronCron(now = new Date()) {
-  const report = { chain: [0, 0, 0, 0, 0, 0] as number[], blocked: 0, uniq: 0, opt: 0, skipped: 'none' as string };
+  const report = { chain: CHAIN.map(() => 0), blocked: 0, uniq: 0, opt: 0, invite: 0, remind: 0, skipped: 'none' as string };
 
   // Брони: уникализатор через сутки (если интервью ещё не закончено), оптимизатор на 7-й день.
   const brons = await activeBrons();
@@ -237,6 +266,7 @@ export async function runBronCron(now = new Date()) {
       const had = await prisma.event.findFirst({ where: { type: EV.uniq, telegramId: BigInt(tg) }, select: { id: true } });
       if (!had) { await sendUniqOpen(tg); report.uniq++; }
     }
+    if (age >= 2 * DAY - 4 * 3600_000) await sendIntakeInvite(tg, now).then((r) => { if (r) report[r]++; });
     if (age >= 7 * DAY - 6 * 3600_000) {
       const had = await prisma.event.findFirst({ where: { type: EV.opt, telegramId: BigInt(tg) }, select: { id: true } });
       if (!had) { await sendOptOpen(tg); report.opt++; }
