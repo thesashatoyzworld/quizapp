@@ -926,12 +926,15 @@ function ZaletyInner() {
         .zl-nrow { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
         .zl-nrow span { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 18px; letter-spacing: -0.01em; }
         .zl-link { background: none; border: none; padding: 0 2px; min-height: 44px; display: inline-flex; align-items: center; touch-action: manipulation; cursor: pointer; font-family: inherit; font-weight: 700; font-size: 13.5px; color: var(--zl-accent); text-decoration: underline; text-underline-offset: 3px; }
-        .zl-wrap:has(.zl-bar) { padding-bottom: 120px; }
+        .zl-wrap:has(.zl-bar) { padding-bottom: 150px; }
+        /* 02.12: a floating card above the bottom edge, clear of the phone's rounded corners and the home bar
+           (Telegram gives its own inset; inside the WebView env() is often 0) */
         .zl-bar {
-          position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
-          background: var(--zl-surface); border-top: 1px solid var(--zl-line);
-          padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-          box-shadow: 0 -6px 20px var(--zl-shadow);
+          position: fixed; left: 10px; right: 10px; z-index: 20;
+          bottom: calc(14px + max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px), var(--tg-content-safe-area-inset-bottom, 0px)));
+          background: var(--zl-surface); border: 1px solid var(--zl-line); border-radius: 20px;
+          padding: 12px 12px 12px 16px;
+          box-shadow: 0 8px 28px var(--zl-shadow), 0 2px 6px var(--zl-shadow);
         }
         .zl-bar-in { max-width: 540px; margin: 0 auto; display: flex; align-items: center; gap: 12px; }
         .zl-bar-txt { flex: 1; min-width: 0; }
