@@ -10,6 +10,9 @@ export const UI_EVENTS = [
   'picker',        // niche picker shown (meta.first)
   'niche_blocked', // tried to change the niche before nextChange
   'card_view',     // a reel card scrolled into view (meta.pos, code)
+  'pick_open',     // «Разбор →» / the cover in the feed: the full breakdown opened (meta.pos, code)
+  'speech_open',   // «Текст ролика» unfolded (meta.code)
+  'prompt_copy',   // «Скопировать промпт» inside the breakdown (meta.code)
   'reel_open',     // «Смотреть рилс» or the cover (meta.pos, code)
   'ref_view',      // referral screen opened (meta.from: top | bottom | done)
   'ref_copy',      // «Скопировать ссылку»
@@ -20,6 +23,8 @@ export const UI_EVENTS = [
   'sub_screen',    // subscribe screen shown
   'sub_click',     // «Подписаться на канал» pressed (the card after the one open hit)
   'sub_retry',     // «Я подписался» pressed
+  'soon_view',     // a «скоро» tool opened (meta.f: insta | prodaj | karuseli)
+  'soon_want',     // «Сообщить, когда запустим» (meta.f): notify these people at launch
   'js_error',      // window error / unhandled rejection (meta.msg)
   'api_error',     // a call to the cabinet failed (meta.status, path)
   'time',          // engaged time since the last ping (meta.ms): page on screen and a touch/scroll in the last 15 s

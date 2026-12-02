@@ -14,14 +14,15 @@ type ClarityFn = (...args: unknown[]) => void;
 
 type Sub = { id: string; title: string };
 type Niche = { id: string; title: string; subs: Sub[] };
-type Pick = { pos: number; code: string; author: string; url: string; plays: number; median: number; x: number; posted: string | null; why: string; zahod: string; sub: string | null; near?: boolean };
+type Pick = { pos: number; code: string; author: string; url: string; plays: number; median: number; x: number; posted: string | null; why: string; zahod: string; sub: string | null; near?: boolean;
+  about?: string | null; hook?: string | null; steps?: string[] | null; structure?: { name: string; sec: string; what: string }[] | null; speech?: string | null; duration?: number | null };
 const ALL_SUBS = 'all';
 type Offer = 'potok' | '360';
 type Ref = { link: string; invited: number; credited: number };
 type Data = {
   niches: Niche[]; choice: { niche: string | null; sub: string | null; custom: string | null; nextChange: string | null } | null;
   view: string | null; week: string | null; weeks: string[]; picks: Pick[];
-  more: number; paid: boolean; unlocked?: boolean; all: boolean; member: boolean; channel: string | null; ref: Ref | null; offer: Offer | null;
+  more: number; paid: boolean; unlocked?: boolean; all: boolean; bonus?: number; base?: number; member: boolean; channel: string | null; ref: Ref | null; offer: Offer | null;
 };
 
 // A/B offer under the free top-3. One per person (the cabinet picks it by id); utm_medium tells them apart.
@@ -33,7 +34,7 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     cta: 'Забрать «Поток Спроса»',
     note: 'сначала видео на 6 минут, потом решаешь',
     url: 'https://thesashatoyz.com/potok-sprosa?utm_source=kabinet&utm_medium=zalety_a&utm_campaign=potok',
-    bar: 'Просмотры за 7 дней на заходах, которые уже залетели',
+    bar: 'Увеличить твои охваты за следующие 7 дней',
     barNote: [],
     barCta: 'Забрать',
   },
@@ -120,7 +121,54 @@ function TelegramLoginButton() {
   return <div ref={ref} className="zl-tg-login" />;
 }
 
-function PickCard({ p, onOpen, onTrack, subTitle }: { p: Pick; onOpen: (url: string) => void; onTrack: Track; subTitle?: string }) {
+// 02.12 Sasha: a ready prompt to paste into ChatGPT/Claude and get one's own reel built on this hit.
+function reelPrompt(p: Pick, niche: string) {
+  return [
+    `Ты сценарист коротких вертикальных видео (Reels). Помоги мне снять свой рилс по примеру ролика, который недавно залетел в нише «${niche}».`,
+    '',
+    'ПРИМЕР',
+    p.about ? `О чём: ${p.about}` : null,
+    `Цифры: ${p.plays.toLocaleString('ru-RU')} просмотров, обычно у автора ${p.median.toLocaleString('ru-RU')} (×${String(p.x).replace('.', ',')} к обычному).`,
+    p.hook ? `Первые секунды: «${p.hook.replace(/^[«"]|[»"]$/g, '')}»` : null,
+    p.structure && p.structure.length ? `Структура по блокам:\n${p.structure.map((b, i) => `${i + 1}. ${b.name}${b.sec ? ` (${b.sec} с)` : ''}: ${b.what}`).join('\n')}` : null,
+    p.why ? `Почему залетел: ${p.why}` : null,
+    p.zahod ? `Заход: ${p.zahod}` : null,
+    p.speech ? `Текст ролика: ${p.speech.slice(0, 2500)}` : null,
+    '',
+    'ОБО МНЕ',
+    `Моя ниша: ${niche}. Чем я занимаюсь и кому помогаю: [напиши 1-2 предложения]`,
+    'Пример из моей работы, история клиента или частый вопрос: [напиши]',
+    '',
+    'ЗАДАЧА',
+    'Сначала задай мне 3 коротких вопроса, если чего-то не хватает. Потом напиши сценарий моего рилса на 30-45 секунд по тому же заходу, но про мою работу:',
+    '1) первая фраза, которая останавливает ленту, 3 варианта;',
+    p.structure && p.structure.length ? '2) текст ролика по тем же блокам, что в примере (название блока и секунды), разговорно, как я говорю вслух;' : '2) текст ролика по секундам, разговорно, как я говорю вслух;',
+    '3) что показывать в кадре и текст на экране;',
+    '4) подпись к рилсу и призыв в конце.',
+    'Не копируй пример дословно: бери механику, а не слова.',
+  ].filter((x) => x !== null).join('\n');
+}
+
+function PromptBlock({ p, niche, onTrack }: { p: Pick; niche: string; onTrack: Track }) {
+  const [done, setDone] = useState(false);
+  const text = reelPrompt(p, niche);
+  const copy = async () => {
+    haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'success');
+    onTrack('prompt_copy', { code: p.code });
+    try { await navigator.clipboard.writeText(text); setDone(true); }
+    catch { window.prompt('Скопируй промпт', text); }
+  };
+  return (
+    <div className="zl-prompt">
+      <div className="zl-h">Собрать свой рилс через нейросеть</div>
+      <p>Скопируй промпт и вставь в ChatGPT или Claude. Нейросеть спросит про твою работу и напишет сценарий по этому заходу.</p>
+      <button type="button" className="zl-cta" onClick={() => { void copy(); }}>{done ? 'Промпт скопирован ✓' : 'Скопировать промпт'}</button>
+    </div>
+  );
+}
+
+// compact (02.12 Sasha): in the feed only the cover, numbers and the start of «Заход себе»; the full breakdown opens inside.
+function PickCard({ p, onOpen, onTrack, subTitle, onMore, niche }: { p: Pick; onOpen: (url: string) => void; onTrack: Track; subTitle?: string; onMore?: () => void; niche?: string }) {
   const ref = useRef<HTMLElement>(null);
   // One card_view per card and session: shows how far down people actually scroll.
   useEffect(() => {
@@ -138,7 +186,7 @@ function PickCard({ p, onOpen, onTrack, subTitle }: { p: Pick; onOpen: (url: str
   const open = (where: string) => { haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'light'); onTrack('reel_open', { pos: p.pos, code: p.code, where }); onOpen(p.url); };
   return (
     <article className="zl-pick" ref={ref}>
-      <button type="button" className="zl-cover" onClick={() => open('cover')} aria-label={`Открыть рилс @${p.author}`}>
+      <button type="button" className="zl-cover" onClick={() => (onMore ? onMore() : open('cover'))} aria-label={onMore ? `Разбор рилса @${p.author}` : `Открыть рилс @${p.author}`}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={`/api/zalety/cover/${encodeURIComponent(p.code)}`} alt="" loading="lazy" />
         <span className="zl-x">×{times(p.x)}</span>
@@ -150,6 +198,37 @@ function PickCard({ p, onOpen, onTrack, subTitle }: { p: Pick; onOpen: (url: str
         </div>
         <div className="zl-author">@{p.author}{p.posted ? ` · ${ddmm(p.posted)}` : ''}</div>
         {p.near && subTitle && <div className="zl-near">Соседнее направление: {subTitle.toLowerCase()}. Заход переносится</div>}
+        {onMore ? (
+          <>
+            {(p.about || p.why) && (
+              <div className="zl-block zl-clamp">
+                <div className="zl-h">О чём ролик</div>
+                <p>{p.about || p.why}</p>
+              </div>
+            )}
+            <button type="button" className="zl-open" onClick={onMore}>Разбор →</button>
+          </>
+        ) : (<>
+        {p.about && (
+          <div className="zl-block">
+            <div className="zl-h">О чём ролик</div>
+            <p>{p.about}</p>
+          </div>
+        )}
+        {p.hook && (
+          <div className="zl-block">
+            <div className="zl-h">Первые секунды</div>
+            <p>«{p.hook.replace(/^[«"]|[»"]$/g, '')}»</p>
+          </div>
+        )}
+        {p.structure && p.structure.length > 0 && (
+          <div className="zl-block">
+            <div className="zl-h">Структура ролика</div>
+            <ol className="zl-struct">{p.structure.map((b, i) => (
+              <li key={i}><div className="zl-struct-top"><b>{b.name}</b>{b.sec && <span>{b.sec} с</span>}</div><p>{b.what}</p></li>
+            ))}</ol>
+          </div>
+        )}
         {p.why && (
           <div className="zl-block">
             <div className="zl-h">Почему залетел</div>
@@ -162,14 +241,28 @@ function PickCard({ p, onOpen, onTrack, subTitle }: { p: Pick; onOpen: (url: str
             <p>{p.zahod}</p>
           </div>
         )}
+        {p.steps && p.steps.length > 0 && (
+          <div className="zl-block">
+            <div className="zl-h">Как повторить у себя</div>
+            <ol className="zl-steps-list">{p.steps.map((x) => <li key={x}>{x}</li>)}</ol>
+          </div>
+        )}
+        {p.speech && (
+          <details className="zl-speech" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) onTrack('speech_open', { code: p.code }); }}>
+            <summary>Текст ролика{p.duration ? ` · ${p.duration} с` : ''}</summary>
+            <p>{p.speech}</p>
+          </details>
+        )}
+        {niche && <PromptBlock p={p} niche={niche} onTrack={onTrack} />}
         <button type="button" className="zl-open" onClick={() => open('button')}>Смотреть рилс →</button>
+        </>)}
       </div>
     </article>
   );
 }
 
 /** Before the channel: one hit is open, the rest of the week waits behind the subscription. */
-function SubCard({ more, onSubscribe, onRetry, onSeen, busy, note }: { more: number; onSubscribe: () => void; onRetry: () => void; onSeen: () => void; busy: boolean; note: string | null }) {
+function SubCard({ more, open, onSubscribe, onRetry, onSeen, busy, note }: { more: number; open: number; onSubscribe: () => void; onRetry: () => void; onSeen: () => void; busy: boolean; note: string | null }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -181,8 +274,8 @@ function SubCard({ more, onSubscribe, onRetry, onSeen, busy, note }: { more: num
   }, []);
   return (
     <section className="zl-card zl-subcard" id="zl-subcard" ref={ref}>
-      <div className="zl-title">Ещё {more} {plural(more, 'залёт', 'залёта', 'залётов')} этой недели</div>
-      <p className="zl-p">Открываются подписчикам моего канала. Подпишись и нажми «Я подписался».</p>
+      <div className="zl-title">Подпишись на канал и открой ещё {open} {plural(open, 'залёт', 'залёта', 'залётов')}</div>
+      <p className="zl-p">Подпишись на мой канал и нажми «Я подписался».</p>
       <button type="button" className="zl-cta" onClick={onSubscribe}>Подписаться на канал</button>
       <button type="button" className="zl-ghost" disabled={busy} onClick={onRetry}>{busy ? 'Проверяю…' : 'Я подписался'}</button>
       {note && <div className="zl-error" role="status">{note}</div>}
@@ -195,40 +288,113 @@ function LockedCard({ more, onOpen }: { more: number; onOpen: () => void }) {
     <button type="button" className="zl-locked" onClick={onOpen}>
       <span className="zl-locked-ico" aria-hidden="true">🔒</span>
       <b>Ещё {more} {plural(more, 'залёт', 'залёта', 'залётов')} этой недели</b>
-      <span>Позови друга, и откроются все →</span>
+      <span>Каждый друг открывает +1 залёт каждую неделю →</span>
     </button>
   );
 }
 
-function RefScreen({ refInfo, more, all, onShare, onCopy, copied, onBack }: {
-  refInfo: Ref; more: number; all: boolean; onShare: () => void; onCopy: () => void; copied: boolean; onBack: () => void;
+// 02.12 Sasha: reel cards swipe sideways, so what comes after them (subscribe, referral, «скоро») is one
+// screen away instead of three. Scroll-snap, the next card peeks out; dots + «N из M» under the row.
+function PickCarousel({ children, count }: { children: React.ReactNode; count: number }) {
+  const row = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState(0);
+  const onScroll = () => {
+    const el = row.current; if (!el) return;
+    const w = (el.firstElementChild as HTMLElement | null)?.offsetWidth || el.clientWidth;
+    const i = Math.round(el.scrollLeft / (w + 10));
+    if (i !== at) { setAt(i); haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'select'); }
+  };
+  const go = (i: number) => {
+    const el = row.current; const card = el?.children[i] as HTMLElement | undefined;
+    if (el && card) el.scrollTo({ left: card.offsetLeft - el.offsetLeft - 16, behavior: 'smooth' });
+  };
+  if (count < 2) return <>{children}</>;
+  return (
+    <div className="zl-car">
+      <div className="zl-car-nav">
+        <div className="zl-dots">{Array.from({ length: count }, (_, i) => (
+          <button key={i} type="button" aria-label={`Залёт ${i + 1}`} className={i === at ? 'zl-dot zl-dot-on' : 'zl-dot'} onClick={() => go(i)} />
+        ))}</div>
+      </div>
+      <div className="zl-car-row" ref={row} onScroll={onScroll}>{children}</div>
+    </div>
+  );
+}
+
+// 02.12 Sasha: the next tools, shown as «скоро» screens; «Сообщить, когда запустим» measures who wants which.
+type Soon = 'insta' | 'prodaj' | 'karuseli';
+const SOON: Record<Soon, { title: string; short: string; text: string; points: string[] }> = {
+  insta: {
+    title: 'Подключение Instagram',
+    short: 'Анализ твоего профиля',
+    text: 'Подключаешь свой Instagram одной кнопкой, и я разбираю твой профиль: какие рилсы залетели и почему, что из них повторять, а что не работает.',
+    points: ['Твой обычный охват и залёты на его фоне', 'Что сохраняют и пересылают чаще', 'Только чтение: публиковать ничего не будем'],
+  },
+  prodaj: {
+    title: 'Продающий контент',
+    short: 'Рилсы, которые приводят клиентов',
+    text: 'Не просто залёты по просмотрам, а рилсы твоей ниши, после которых люди пишут и покупают: по комментариям и заявкам под ними.',
+    points: ['Рилсы, под которыми спрашивают цену и пишут «хочу»', 'Какой заход ведёт к заявке', 'Каждую неделю по твоей нише'],
+  },
+  karuseli: {
+    title: 'Карусели',
+    short: 'Залёты каруселей в твоей нише',
+    text: 'То же, что залёты рилсов, только для каруселей: какие карусели в твоей нише залетели на этой неделе и какой заход взять себе.',
+    points: ['Обложки, которые залетели', 'Почему их сохраняют', 'Каждую неделю по твоей нише'],
+  },
+};
+
+function SoonList({ onOpen }: { onOpen: (k: Soon) => void }) {
+  return (
+    <section className="zl-soon">
+      <div className="zl-soon-h">Скоро в залётах</div>
+      {(Object.keys(SOON) as Soon[]).map((k) => (
+        <button key={k} type="button" className="zl-soon-row" onClick={() => onOpen(k)}>
+          <span><b>{SOON[k].title}</b><span>{SOON[k].short}</span></span>
+          <span className="zl-soon-tag">скоро</span>
+        </button>
+      ))}
+    </section>
+  );
+}
+
+function SoonScreen({ k, inTg, wanted, onWant, onBack }: { k: Soon; inTg: boolean; wanted: boolean; onWant: () => void; onBack: () => void }) {
+  const f = SOON[k];
+  return (
+    <section className="zl-refs">
+      {!inTg && <button type="button" className="zl-back zl-back-btn" onClick={onBack}>‹ К залётам</button>}
+      <div className="zl-soon-top"><span className="zl-soon-tag">в разработке</span></div>
+      <h1 className="zl-refs-h">{f.title}</h1>
+      <p className="zl-p">{f.text}</p>
+      <div className="zl-soon-points">{f.points.map((x) => <div key={x}>{x}</div>)}</div>
+      {wanted
+        ? <p className="zl-p zl-soon-done">Готово. Напишу в бот, как только запустим.</p>
+        : <button type="button" className="zl-cta" onClick={onWant}>Сообщить, когда запустим</button>}
+      <button type="button" className="zl-ghost" onClick={onBack}>К залётам</button>
+    </section>
+  );
+}
+
+function RefScreen({ refInfo, more, open, onShare, onCopy, copied, onBack }: {
+  refInfo: Ref; more: number; all: boolean; open: number; onShare: () => void; onCopy: () => void; copied: boolean; onBack: () => void;
 }) {
   return (
     <section className="zl-refs">
       <button type="button" className="zl-back zl-back-btn" onClick={onBack}>‹ К залётам</button>
-      {all ? (
-        <>
-          <h1 className="zl-refs-h">Готово: тебе открыты все залёты своей ниши</h1>
-          <p className="zl-p">Каждую неделю ты видишь все залёты по теме, а не только 3. Ссылкой можно делиться дальше: друг получит свои залёты.</p>
-        </>
-      ) : (
-        <>
-          <h1 className="zl-refs-h">{more > 0 ? `Открой ещё ${more} ${plural(more, 'залёт', 'залёта', 'залётов')} этой недели` : 'Открой все залёты своей ниши'}</h1>
-          <p className="zl-p">Позови одного друга, и навсегда откроются все залёты по теме в твоей нише, каждую неделю. Обычно это 5–9 вместо 3.</p>
-          <ol className="zl-steps">
-            <li><b>Отправь другу ссылку</b><span>кнопкой ниже, в любой чат Телеграма</span></li>
-            <li><b>Друг открывает залёты</b><span>подписывается на канал и выбирает свою нишу</span></li>
-            <li><b>Тебе открывается всё</b><span>бот напишет, что друг засчитан</span></li>
-          </ol>
-        </>
-      )}
-      <button type="button" className="zl-cta" onClick={onShare}>Позвать друга</button>
+      <h1 className="zl-refs-h">+1 залёт в неделю за каждого друга</h1>
+      <p className="zl-p">Сейчас тебе открыто {open} {plural(open, 'залёт', 'залёта', 'залётов')} в неделю.{more > 0 ? ` На этой неделе за замком ещё ${more}.` : ''} Каждый друг, который начнёт смотреть залёты своей ниши, навсегда добавляет тебе +1 залёт каждую неделю.</p>
+      <ol className="zl-steps">
+        <li><b>Отправь другу ссылку</b><span>кнопкой ниже, в любой чат Телеграма</span></li>
+        <li><b>Друг открывает залёты</b><span>подписывается на канал и выбирает свою нишу</span></li>
+        <li><b>Тебе +1 залёт каждую неделю</b><span>бот напишет, что друг засчитан</span></li>
+      </ol>
+      <button type="button" className="zl-cta" onClick={onShare}>Отправить ссылку другу</button>
       <button type="button" className="zl-ghost" onClick={onCopy}>{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</button>
       <div className="zl-refs-stat">
         <div><b>{refInfo.invited}</b><span>пришли по ссылке</span></div>
-        <div><b>{refInfo.credited}</b><span>засчитано</span></div>
+        <div><b>+{refInfo.credited}</b><span>залётов в неделю за друзей</span></div>
       </div>
-      {refInfo.invited > refInfo.credited && !all && (
+      {refInfo.invited > refInfo.credited && (
         <p className="zl-note">Пришедший засчитается, когда подпишется на канал и выберет нишу.</p>
       )}
     </section>
@@ -242,7 +408,17 @@ function ZaletyInner() {
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [view, setView] = useState<'main' | 'ref'>('main');
+  const [view, setView] = useState<'main' | 'ref' | 'soon' | 'pick'>('main');
+  const [soon, setSoon] = useState<Soon>('insta');
+  const [pickCode, setPickCode] = useState<string | null>(null);
+  const [wanted, setWanted] = useState<Soon[]>([]);
+  // Back from the referral or a «скоро» screen lands where the person was in the feed, not at the top.
+  const feedY = useRef<number | null>(null);
+  useEffect(() => {
+    if (view !== 'main' || feedY.current === null) return;
+    const y = feedY.current; feedY.current = null;
+    requestAnimationFrame(() => window.scrollTo({ top: y }));
+  }, [view]);
   const [copied, setCopied] = useState(false);
   const [other, setOther] = useState(false);
   const [custom, setCustom] = useState('');
@@ -279,7 +455,7 @@ function ZaletyInner() {
     if (!bb || !inTg) return;
     const back = () => {
       haptic(tgRef.current, 'light');
-      if (view === 'ref') setView('main');
+      if (view === 'ref' || view === 'soon' || view === 'pick') setView('main');
       else if (pending) setPending(null);
       else if (picking && data?.choice?.niche) setPicking(false);
       else window.location.href = '/dostup';
@@ -425,6 +601,7 @@ function ZaletyInner() {
   function openRef(from: string) {
     haptic(tgRef.current, 'light');
     track('ref_view', { from, more: data?.more ?? 0, all: !!data?.all });
+    feedY.current = window.scrollY;
     setView('ref'); setCopied(false); window.scrollTo({ top: 0 });
   }
 
@@ -440,7 +617,7 @@ function ZaletyInner() {
     const link = data?.ref?.link;
     if (!link) return;
     track('ref_share', { all: !!data?.all });
-    const text = 'Каждый понедельник 3 рилса, которые залетели в твоей нише, и какой заход взять себе. Бесплатно';
+    const text = 'Рилсы, которые залетели в твоей нише на этой неделе: о чём они, структура и какой заход взять себе. Бесплатно';
     const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
     const tg = tgRef.current as (TelegramWebAppLike & { openTelegramLink?: (u: string) => void }) | null;
     if (tg?.openTelegramLink) tg.openTelegramLink(url);
@@ -582,7 +759,25 @@ function ZaletyInner() {
       )}
 
       {state === 'ok' && data && choice && !picking && view === 'ref' && data.ref && (
-        <RefScreen refInfo={data.ref} more={data.more} all={data.all} onShare={share} onCopy={() => { void copyLink(); }} copied={copied} onBack={() => setView('main')} />
+        <RefScreen refInfo={data.ref} more={data.more} all={data.all} open={(data.base ?? 3) + (data.bonus ?? 0)} onShare={share} onCopy={() => { void copyLink(); }} copied={copied} onBack={() => setView('main')} />
+      )}
+
+      {state === 'ok' && data && choice && !picking && view === 'pick' && (() => {
+        const p = data.picks.find((x) => x.code === pickCode);
+        if (!p) return null;
+        return (
+          <section className="zl-pickview">
+            {!inTg && <button type="button" className="zl-back zl-back-btn" onClick={() => setView('main')}>‹ К залётам</button>}
+            <PickCard p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined}
+              niche={choice.title + (p.sub && subTitles[p.sub] ? ` (${subTitles[p.sub].toLowerCase()})` : '')} />
+            <button type="button" className="zl-ghost" onClick={() => setView('main')}>К залётам</button>
+          </section>
+        );
+      })()}
+
+      {state === 'ok' && data && choice && !picking && view === 'soon' && (
+        <SoonScreen k={soon} inTg={inTg} wanted={wanted.includes(soon)} onBack={() => setView('main')}
+          onWant={() => { haptic(tgRef.current, 'success'); track('soon_want', { f: soon }); setWanted((w) => [...w, soon]); }} />
       )}
 
       {state === 'ok' && data && choice && !picking && view === 'main' && (
@@ -605,11 +800,11 @@ function ZaletyInner() {
               <span>Неделя от {ddmm(data.week)}</span>
               {!data.member && data.more > 0 ? (
                 <button type="button" className="zl-link" onClick={() => document.getElementById('zl-subcard')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
-                  {data.picks.length} из {data.picks.length + data.more} · открыть все
+                  {data.picks.length} из {data.picks.length + data.more} · открыть ещё
                 </button>
               ) : data.ref && !data.all && data.more > 0 ? (
                 <button type="button" className="zl-link" onClick={() => openRef('top')}>
-                  {data.picks.length} из {data.picks.length + data.more} · открыть все
+                  {data.picks.length} из {data.picks.length + data.more} · открыть ещё
                 </button>
               ) : (
                 <span>{data.week === latest ? 'следующие в понедельник' : ''}</span>
@@ -619,10 +814,13 @@ function ZaletyInner() {
           {data.picks.length === 0 ? (
             <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
-            data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined} />)
+            <PickCarousel count={data.picks.length}>
+              {data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined}
+                onMore={() => { haptic(tgRef.current, 'light'); track('pick_open', { pos: p.pos, code: p.code }); feedY.current = window.scrollY; setPickCode(p.code); setView('pick'); window.scrollTo({ top: 0 }); }} />)}
+            </PickCarousel>
           )}
           {!data.member && data.more > 0 && (
-            <SubCard more={data.more} onSubscribe={() => {
+            <SubCard more={data.more} open={Math.min(data.more, (data.base ?? 3) - data.picks.length)} onSubscribe={() => {
               track('sub_click');
               const tg = tgRef.current as (TelegramWebAppLike & { openTelegramLink?: (u: string) => void }) | null;
               if (tg?.openTelegramLink) tg.openTelegramLink(channel); else window.open(channel, '_blank', 'noopener');
@@ -634,9 +832,10 @@ function ZaletyInner() {
             }} onSeen={() => track('sub_screen', { more: data.more })} busy={busy} note={subNote} />
           )}
           {data.ref && !data.all && data.more > 0 && <LockedCard more={data.more} onOpen={() => openRef('bottom')} />}
-          {data.ref && data.all && (
-            <button type="button" className="zl-ghost" onClick={() => openRef('done')}>Позвать ещё друзей</button>
+          {data.ref && !data.all && data.more === 0 && (
+            <button type="button" className="zl-ghost" onClick={() => openRef('done')}>+1 залёт в неделю за каждого друга</button>
           )}
+          <SoonList onOpen={(k) => { haptic(tgRef.current, 'light'); track('soon_view', { f: k }); feedY.current = window.scrollY; setSoon(k); setView('soon'); window.scrollTo({ top: 0 }); }} />
           {data.offer && <OfferCard kind={data.offer} onTrack={track} />}
         </>
       )}
@@ -727,12 +926,15 @@ function ZaletyInner() {
         .zl-nrow { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
         .zl-nrow span { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 18px; letter-spacing: -0.01em; }
         .zl-link { background: none; border: none; padding: 0 2px; min-height: 44px; display: inline-flex; align-items: center; touch-action: manipulation; cursor: pointer; font-family: inherit; font-weight: 700; font-size: 13.5px; color: var(--zl-accent); text-decoration: underline; text-underline-offset: 3px; }
-        .zl-wrap:has(.zl-bar) { padding-bottom: 120px; }
+        .zl-wrap:has(.zl-bar) { padding-bottom: 150px; }
+        /* 02.12: a floating card above the bottom edge, clear of the phone's rounded corners and the home bar
+           (Telegram gives its own inset; inside the WebView env() is often 0) */
         .zl-bar {
-          position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
-          background: var(--zl-surface); border-top: 1px solid var(--zl-line);
-          padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-          box-shadow: 0 -6px 20px var(--zl-shadow);
+          position: fixed; left: 10px; right: 10px; z-index: 20;
+          bottom: calc(14px + max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px), var(--tg-content-safe-area-inset-bottom, 0px)));
+          background: var(--zl-surface); border: 1px solid var(--zl-line); border-radius: 20px;
+          padding: 12px 12px 12px 16px;
+          box-shadow: 0 8px 28px var(--zl-shadow), 0 2px 6px var(--zl-shadow);
         }
         .zl-bar-in { max-width: 540px; margin: 0 auto; display: flex; align-items: center; gap: 12px; }
         .zl-bar-txt { flex: 1; min-width: 0; }
@@ -801,6 +1003,55 @@ function ZaletyInner() {
         .zl-locked span:last-child { color: var(--zl-accent); font-weight: 700; font-size: 14px; }
         .zl-refs { padding-top: 4px; }
         .zl-back-btn { background: none; border: none; cursor: pointer; font-family: inherit; }
+        .zl-car { margin: 0 -16px 6px; }
+        .zl-car-row { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 16px 4px;
+          scroll-padding: 0 16px; overscroll-behavior-x: contain; scrollbar-width: none; align-items: stretch; }
+        .zl-car-row::-webkit-scrollbar { display: none; }
+        .zl-car-row > .zl-pick { flex: 0 0 calc(100% - 44px); scroll-snap-align: start; margin-bottom: 0; display: flex; flex-direction: column; }
+        .zl-car-row > .zl-pick .zl-cover { aspect-ratio: 1 / 1; flex: none; height: auto; overflow: hidden; }
+        .zl-car-row > .zl-pick .zl-cover img { object-position: top; }
+        .zl-car-row > .zl-pick .zl-body { flex: 1; display: flex; flex-direction: column; }
+        .zl-car-row > .zl-pick .zl-open { margin-top: auto; }
+        .zl-car-row > .zl-pick .zl-zahod { margin-bottom: 14px; }
+        .zl-car-nav { display: flex; align-items: center; justify-content: space-between; padding: 0 16px 2px; font-size: 14px; color: var(--zl-muted); }
+        .zl-dots { display: flex; }
+        .zl-dot { width: 22px; height: 44px; padding: 0; border: none; background: none; cursor: pointer; position: relative; touch-action: manipulation; }
+        .zl-dot::after { content: ''; position: absolute; left: 7px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--zl-line); }
+        .zl-dot-on::after { background: var(--zl-accent); }
+        .zl-struct { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 0; counter-reset: zs; }
+        .zl-struct li { position: relative; padding: 0 0 14px 30px; counter-increment: zs; }
+        .zl-struct li::before { content: counter(zs); position: absolute; left: 0; top: 0; width: 22px; height: 22px; border-radius: 50%;
+          background: var(--zl-accent); color: var(--zl-on-accent); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+        .zl-struct li:not(:last-child)::after { content: ''; position: absolute; left: 10.5px; top: 26px; bottom: 4px; width: 1px; background: var(--zl-line); }
+        .zl-struct-top { display: flex; align-items: baseline; gap: 8px; }
+        .zl-struct-top b { font-size: 16px; }
+        .zl-struct-top span { font-size: 13px; color: var(--zl-muted); }
+        .zl-struct p { margin: 2px 0 0; font-size: 15.5px; line-height: 1.45; }
+        .zl-steps-list { margin: 6px 0 0; padding-left: 22px; list-style: decimal; display: grid; gap: 6px; font-size: 16px; line-height: 1.45; }
+        .zl-speech { margin: 4px 0 14px; border: 1px solid var(--zl-line); border-radius: 14px; padding: 0 14px; }
+        .zl-speech summary { min-height: 48px; display: flex; align-items: center; font-weight: 700; font-size: 15px; cursor: pointer; list-style: none; }
+        .zl-speech summary::after { content: '▾'; margin-left: auto; color: var(--zl-muted); }
+        .zl-speech[open] summary::after { content: '▴'; }
+        .zl-speech p { margin: 0 0 14px; font-size: 15px; line-height: 1.5; color: var(--zl-muted); white-space: pre-wrap; }
+        .zl-prompt { margin: 4px 0 14px; padding: 16px; border-radius: 16px; background: var(--zl-surface); border: 1.5px dashed var(--zl-accent); }
+        .zl-prompt p { margin: 6px 0 12px; font-size: 15px; line-height: 1.45; }
+        .zl-prompt .zl-cta { margin-top: 0; }
+        .zl-clamp p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+        .zl-pickview .zl-pick { margin-top: 8px; }
+        .zl-soon { margin-top: 28px; }
+        .zl-soon-h { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--zl-muted); margin-bottom: 10px; }
+        .zl-soon-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px;
+          padding: 12px 16px; margin-bottom: 8px; background: var(--zl-surface); border: 1px solid var(--zl-line); border-radius: 16px;
+          color: var(--zl-text); font-family: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }
+        .zl-soon-row > span:first-child { display: flex; flex-direction: column; gap: 2px; }
+        .zl-soon-row b { font-size: 16px; }
+        .zl-soon-row > span:first-child > span { font-size: 14px; color: var(--zl-muted); }
+        .zl-soon-tag { flex: none; font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 99px; background: var(--zl-accent-soft); color: var(--zl-accent); }
+        .zl-soon-top { margin: 10px 0 12px; }
+        .zl-soon-points { margin: 14px 0 20px; font-size: 16px; line-height: 1.45; display: grid; gap: 8px; }
+        .zl-soon-points > div { position: relative; padding-left: 20px; }
+        .zl-soon-points > div::before { content: ''; position: absolute; left: 4px; top: .55em; width: 7px; height: 7px; border-radius: 50%; background: var(--zl-accent); }
+        .zl-soon-done { color: var(--zl-good); font-weight: 600; }
         .zl-refs-h { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 26px; line-height: 1.12; letter-spacing: -0.02em; margin: 6px 0 10px; text-wrap: balance; }
         .zl-steps { list-style: none; counter-reset: s; margin: 6px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
         .zl-steps li { counter-increment: s; position: relative; padding: 12px 14px 12px 52px; border-radius: 14px; background: var(--zl-surface); border: 1px solid var(--zl-line); }
