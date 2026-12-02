@@ -907,7 +907,7 @@ function ZaletyInner() {
           scroll-padding: 0 16px; overscroll-behavior-x: contain; scrollbar-width: none; align-items: stretch; }
         .zl-car-row::-webkit-scrollbar { display: none; }
         .zl-car-row > .zl-pick { flex: 0 0 calc(100% - 44px); scroll-snap-align: start; margin-bottom: 0; display: flex; flex-direction: column; }
-        .zl-car-row > .zl-pick .zl-cover { aspect-ratio: 1 / 1; }
+        .zl-car-row > .zl-pick .zl-cover { aspect-ratio: 1 / 1; flex: none; height: auto; overflow: hidden; }
         .zl-car-row > .zl-pick .zl-cover img { object-position: top; }
         .zl-car-row > .zl-pick .zl-body { flex: 1; display: flex; flex-direction: column; }
         .zl-car-row > .zl-pick .zl-open { margin-top: auto; }
