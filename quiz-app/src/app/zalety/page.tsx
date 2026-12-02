@@ -120,7 +120,8 @@ function TelegramLoginButton() {
   return <div ref={ref} className="zl-tg-login" />;
 }
 
-function PickCard({ p, onOpen, onTrack, subTitle }: { p: Pick; onOpen: (url: string) => void; onTrack: Track; subTitle?: string }) {
+// compact (02.12 Sasha): in the feed only the cover, numbers and the start of «Заход себе»; the full breakdown opens inside.
+function PickCard({ p, onOpen, onTrack, subTitle, onMore }: { p: Pick; onOpen: (url: string) => void; onTrack: Track; subTitle?: string; onMore?: () => void }) {
   const ref = useRef<HTMLElement>(null);
   // One card_view per card and session: shows how far down people actually scroll.
   useEffect(() => {
@@ -138,7 +139,7 @@ function PickCard({ p, onOpen, onTrack, subTitle }: { p: Pick; onOpen: (url: str
   const open = (where: string) => { haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'light'); onTrack('reel_open', { pos: p.pos, code: p.code, where }); onOpen(p.url); };
   return (
     <article className="zl-pick" ref={ref}>
-      <button type="button" className="zl-cover" onClick={() => open('cover')} aria-label={`Открыть рилс @${p.author}`}>
+      <button type="button" className="zl-cover" onClick={() => (onMore ? onMore() : open('cover'))} aria-label={onMore ? `Разбор рилса @${p.author}` : `Открыть рилс @${p.author}`}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={`/api/zalety/cover/${encodeURIComponent(p.code)}`} alt="" loading="lazy" />
         <span className="zl-x">×{times(p.x)}</span>
@@ -150,6 +151,17 @@ function PickCard({ p, onOpen, onTrack, subTitle }: { p: Pick; onOpen: (url: str
         </div>
         <div className="zl-author">@{p.author}{p.posted ? ` · ${ddmm(p.posted)}` : ''}</div>
         {p.near && subTitle && <div className="zl-near">Соседнее направление: {subTitle.toLowerCase()}. Заход переносится</div>}
+        {onMore ? (
+          <>
+            {p.zahod && (
+              <div className="zl-block zl-zahod zl-clamp">
+                <div className="zl-h">Заход себе</div>
+                <p>{p.zahod}</p>
+              </div>
+            )}
+            <button type="button" className="zl-open" onClick={onMore}>Разбор →</button>
+          </>
+        ) : (<>
         {p.why && (
           <div className="zl-block">
             <div className="zl-h">Почему залетел</div>
@@ -163,6 +175,7 @@ function PickCard({ p, onOpen, onTrack, subTitle }: { p: Pick; onOpen: (url: str
           </div>
         )}
         <button type="button" className="zl-open" onClick={() => open('button')}>Смотреть рилс →</button>
+        </>)}
       </div>
     </article>
   );
@@ -222,7 +235,6 @@ function PickCarousel({ children, count }: { children: React.ReactNode; count: n
         <div className="zl-dots">{Array.from({ length: count }, (_, i) => (
           <button key={i} type="button" aria-label={`Залёт ${i + 1}`} className={i === at ? 'zl-dot zl-dot-on' : 'zl-dot'} onClick={() => go(i)} />
         ))}</div>
-        <span>{at + 1} из {count}{at === 0 ? ' · листай →' : ''}</span>
       </div>
       <div className="zl-car-row" ref={row} onScroll={onScroll}>{children}</div>
     </div>
@@ -325,8 +337,9 @@ function ZaletyInner() {
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [view, setView] = useState<'main' | 'ref' | 'soon'>('main');
+  const [view, setView] = useState<'main' | 'ref' | 'soon' | 'pick'>('main');
   const [soon, setSoon] = useState<Soon>('insta');
+  const [pickCode, setPickCode] = useState<string | null>(null);
   const [wanted, setWanted] = useState<Soon[]>([]);
   // Back from the referral or a «скоро» screen lands where the person was in the feed, not at the top.
   const feedY = useRef<number | null>(null);
@@ -371,7 +384,7 @@ function ZaletyInner() {
     if (!bb || !inTg) return;
     const back = () => {
       haptic(tgRef.current, 'light');
-      if (view === 'ref' || view === 'soon') setView('main');
+      if (view === 'ref' || view === 'soon' || view === 'pick') setView('main');
       else if (pending) setPending(null);
       else if (picking && data?.choice?.niche) setPicking(false);
       else window.location.href = '/dostup';
@@ -678,6 +691,18 @@ function ZaletyInner() {
         <RefScreen refInfo={data.ref} more={data.more} all={data.all} onShare={share} onCopy={() => { void copyLink(); }} copied={copied} onBack={() => setView('main')} />
       )}
 
+      {state === 'ok' && data && choice && !picking && view === 'pick' && (() => {
+        const p = data.picks.find((x) => x.code === pickCode);
+        if (!p) return null;
+        return (
+          <section className="zl-pickview">
+            {!inTg && <button type="button" className="zl-back zl-back-btn" onClick={() => setView('main')}>‹ К залётам</button>}
+            <PickCard p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined} />
+            <button type="button" className="zl-ghost" onClick={() => setView('main')}>К залётам</button>
+          </section>
+        );
+      })()}
+
       {state === 'ok' && data && choice && !picking && view === 'soon' && (
         <SoonScreen k={soon} inTg={inTg} wanted={wanted.includes(soon)} onBack={() => setView('main')}
           onWant={() => { haptic(tgRef.current, 'success'); track('soon_want', { f: soon }); setWanted((w) => [...w, soon]); }} />
@@ -718,7 +743,8 @@ function ZaletyInner() {
             <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
             <PickCarousel count={data.picks.length}>
-              {data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined} />)}
+              {data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined}
+                onMore={() => { haptic(tgRef.current, 'light'); track('pick_open', { pos: p.pos, code: p.code }); feedY.current = window.scrollY; setPickCode(p.code); setView('pick'); window.scrollTo({ top: 0 }); }} />)}
             </PickCarousel>
           )}
           {!data.member && data.more > 0 && (
@@ -917,6 +943,8 @@ function ZaletyInner() {
         .zl-dot { width: 22px; height: 44px; padding: 0; border: none; background: none; cursor: pointer; position: relative; touch-action: manipulation; }
         .zl-dot::after { content: ''; position: absolute; left: 7px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--zl-line); }
         .zl-dot-on::after { background: var(--zl-accent); }
+        .zl-clamp p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+        .zl-pickview .zl-pick { margin-top: 8px; }
         .zl-soon { margin-top: 28px; }
         .zl-soon-h { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--zl-muted); margin-bottom: 10px; }
         .zl-soon-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px;

@@ -10,6 +10,7 @@ export const UI_EVENTS = [
   'picker',        // niche picker shown (meta.first)
   'niche_blocked', // tried to change the niche before nextChange
   'card_view',     // a reel card scrolled into view (meta.pos, code)
+  'pick_open',     // «Разбор →» / the cover in the feed: the full breakdown opened (meta.pos, code)
   'reel_open',     // «Смотреть рилс» or the cover (meta.pos, code)
   'ref_view',      // referral screen opened (meta.from: top | bottom | done)
   'ref_copy',      // «Скопировать ссылку»
