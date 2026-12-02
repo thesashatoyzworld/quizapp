@@ -34,7 +34,7 @@ const OFFERS: Record<Offer, { file: string; title: (more: number) => string; tex
     cta: 'Забрать «Поток Спроса»',
     note: 'сначала видео на 6 минут, потом решаешь',
     url: 'https://thesashatoyz.com/potok-sprosa?utm_source=kabinet&utm_medium=zalety_a&utm_campaign=potok',
-    bar: 'Просмотры за 7 дней на заходах, которые уже залетели',
+    bar: 'Увеличить твои охваты за следующие 7 дней',
     barNote: [],
     barCta: 'Забрать',
   },
