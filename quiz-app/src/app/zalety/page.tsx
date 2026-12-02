@@ -872,8 +872,8 @@ function ZaletyInner() {
         .zl-soon-row b { font-size: 16px; }
         .zl-soon-row > span:first-child > span { font-size: 14px; color: var(--zl-muted); }
         .zl-soon-tag { flex: none; font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 99px; background: var(--zl-accent-soft); color: var(--zl-accent); }
-        .zl-soon-tag-big { display: inline-block; margin: 8px 0 10px; }
-        .zl-soon-points { margin: 14px 0 20px; padding-left: 20px; font-size: 16px; line-height: 1.5; }
+        .zl-soon-tag-big { display: table; margin: 8px 0 10px; }
+        .zl-soon-points { list-style: disc; margin: 14px 0 20px; padding-left: 22px; font-size: 16px; line-height: 1.5; }
         .zl-soon-done { color: var(--zl-good); font-weight: 600; }
         .zl-refs-h { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 26px; line-height: 1.12; letter-spacing: -0.02em; margin: 6px 0 10px; text-wrap: balance; }
         .zl-steps { list-style: none; counter-reset: s; margin: 6px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
