@@ -74,7 +74,9 @@ function pickOffer(v: Viewer, forced: string | null): Offer | null {
 async function view(v: Viewer, q: URLSearchParams) {
   const [niches, choice, latest, ref] = await Promise.all([listNiches(), getChoice(v.id), latestWeek(), v.paid && !v.admin ? null : zaletyRefStats(v.id)]);
   const viewNiche = choice?.niche ?? null;
-  const all = v.paid || (ref?.credited ?? 0) > 0;
+  // 02.12 Sasha: every friend opens +1 hit a week (was: one friend opened everything)
+  const bonus = ref?.credited ?? 0;
+  const all = v.paid;
   let week = latest;
   let weeks: string[] = [];
   if (viewNiche && v.paid) {
@@ -83,13 +85,13 @@ async function view(v: Viewer, q: URLSearchParams) {
     if (w && weeks.includes(w)) week = w;
   }
   const found = viewNiche && week ? await picksFor(viewNiche, week, choice?.sub ?? null) : [];
-  const shown = all ? found.length : v.member ? FREE_PICKS : PREVIEW_PICKS;
+  const shown = all ? found.length : v.member ? FREE_PICKS + bonus : PREVIEW_PICKS;
   const picks = found.slice(0, shown);
   return {
     niches, choice, view: viewNiche, week, weeks, picks,
     more: Math.max(0, found.length - picks.length),
     // 02.12 Sasha: the niche changes freely for everyone («пусть пользуются»), the lock stays off
-    paid: v.paid, unlocked: true, all, member: v.member, channel: v.member ? null : UNIQ_CHANNEL_URL,
+    paid: v.paid, unlocked: true, all, bonus, base: FREE_PICKS, member: v.member, channel: v.member ? null : UNIQ_CHANNEL_URL,
     ref: v.member ? ref : null,
     offer: viewNiche && v.member ? pickOffer(v, q.get('cta')) : null,
   };
@@ -101,7 +103,8 @@ async function creditFriend(v: Viewer) {
   const referrer = await creditZaletyFriend(v.id).catch(() => null);
   if (!referrer) return;
   await logZ(v.id, 'ref_credited', { referrer: String(referrer) });
-  await sendBotMessage(referrer, 'Друг засчитан: в «Залётах ниши» у тебя открылись все залёты твоей ниши, а не только 3.',
+  const n = FREE_PICKS + ((await zaletyRefStats(referrer).catch(() => null))?.credited ?? 1);
+  await sendBotMessage(referrer, `Друг засчитан: +1 залёт каждую неделю. Теперь тебе открыто ${n} залётов в неделю, позовёшь ещё — будет больше.`,
     { inline_keyboard: [[{ text: 'Открыть залёты', web_app: { url: 'https://world.thesashatoyz.com/zalety' } }]] }, null).catch(() => {});
 }
 

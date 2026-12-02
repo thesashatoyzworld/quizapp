@@ -22,7 +22,7 @@ type Ref = { link: string; invited: number; credited: number };
 type Data = {
   niches: Niche[]; choice: { niche: string | null; sub: string | null; custom: string | null; nextChange: string | null } | null;
   view: string | null; week: string | null; weeks: string[]; picks: Pick[];
-  more: number; paid: boolean; unlocked?: boolean; all: boolean; member: boolean; channel: string | null; ref: Ref | null; offer: Offer | null;
+  more: number; paid: boolean; unlocked?: boolean; all: boolean; bonus?: number; base?: number; member: boolean; channel: string | null; ref: Ref | null; offer: Offer | null;
 };
 
 // A/B offer under the free top-3. One per person (the cabinet picks it by id); utm_medium tells them apart.
@@ -288,7 +288,7 @@ function LockedCard({ more, onOpen }: { more: number; onOpen: () => void }) {
     <button type="button" className="zl-locked" onClick={onOpen}>
       <span className="zl-locked-ico" aria-hidden="true">🔒</span>
       <b>Ещё {more} {plural(more, 'залёт', 'залёта', 'залётов')} этой недели</b>
-      <span>Позови друга, и откроются все →</span>
+      <span>Каждый друг открывает +1 залёт каждую неделю →</span>
     </button>
   );
 }
@@ -375,35 +375,26 @@ function SoonScreen({ k, inTg, wanted, onWant, onBack }: { k: Soon; inTg: boolea
   );
 }
 
-function RefScreen({ refInfo, more, all, onShare, onCopy, copied, onBack }: {
-  refInfo: Ref; more: number; all: boolean; onShare: () => void; onCopy: () => void; copied: boolean; onBack: () => void;
+function RefScreen({ refInfo, more, open, onShare, onCopy, copied, onBack }: {
+  refInfo: Ref; more: number; all: boolean; open: number; onShare: () => void; onCopy: () => void; copied: boolean; onBack: () => void;
 }) {
   return (
     <section className="zl-refs">
       <button type="button" className="zl-back zl-back-btn" onClick={onBack}>‹ К залётам</button>
-      {all ? (
-        <>
-          <h1 className="zl-refs-h">Готово: тебе открыты все залёты своей ниши</h1>
-          <p className="zl-p">Каждую неделю ты видишь все залёты по теме, а не только 3. Ссылкой можно делиться дальше: друг получит свои залёты.</p>
-        </>
-      ) : (
-        <>
-          <h1 className="zl-refs-h">{more > 0 ? `Открой ещё ${more} ${plural(more, 'залёт', 'залёта', 'залётов')} этой недели` : 'Открой все залёты своей ниши'}</h1>
-          <p className="zl-p">Позови одного друга, и навсегда откроются все залёты по теме в твоей нише, каждую неделю. Обычно это 5–9 вместо 3.</p>
-          <ol className="zl-steps">
-            <li><b>Отправь другу ссылку</b><span>кнопкой ниже, в любой чат Телеграма</span></li>
-            <li><b>Друг открывает залёты</b><span>подписывается на канал и выбирает свою нишу</span></li>
-            <li><b>Тебе открывается всё</b><span>бот напишет, что друг засчитан</span></li>
-          </ol>
-        </>
-      )}
-      <button type="button" className="zl-cta" onClick={onShare}>Позвать друга</button>
+      <h1 className="zl-refs-h">+1 залёт в неделю за каждого друга</h1>
+      <p className="zl-p">Сейчас тебе открыто {open} {plural(open, 'залёт', 'залёта', 'залётов')} в неделю.{more > 0 ? ` На этой неделе за замком ещё ${more}.` : ''} Каждый друг, который начнёт смотреть залёты своей ниши, навсегда добавляет тебе +1 залёт каждую неделю.</p>
+      <ol className="zl-steps">
+        <li><b>Отправь другу ссылку</b><span>кнопкой ниже, в любой чат Телеграма</span></li>
+        <li><b>Друг открывает залёты</b><span>подписывается на канал и выбирает свою нишу</span></li>
+        <li><b>Тебе +1 залёт каждую неделю</b><span>бот напишет, что друг засчитан</span></li>
+      </ol>
+      <button type="button" className="zl-cta" onClick={onShare}>Отправить ссылку другу</button>
       <button type="button" className="zl-ghost" onClick={onCopy}>{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</button>
       <div className="zl-refs-stat">
         <div><b>{refInfo.invited}</b><span>пришли по ссылке</span></div>
-        <div><b>{refInfo.credited}</b><span>засчитано</span></div>
+        <div><b>+{refInfo.credited}</b><span>залётов в неделю за друзей</span></div>
       </div>
-      {refInfo.invited > refInfo.credited && !all && (
+      {refInfo.invited > refInfo.credited && (
         <p className="zl-note">Пришедший засчитается, когда подпишется на канал и выберет нишу.</p>
       )}
     </section>
@@ -626,7 +617,7 @@ function ZaletyInner() {
     const link = data?.ref?.link;
     if (!link) return;
     track('ref_share', { all: !!data?.all });
-    const text = 'Каждый понедельник 3 рилса, которые залетели в твоей нише, и какой заход взять себе. Бесплатно';
+    const text = 'Рилсы, которые залетели в твоей нише на этой неделе: о чём они, структура и какой заход взять себе. Бесплатно';
     const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
     const tg = tgRef.current as (TelegramWebAppLike & { openTelegramLink?: (u: string) => void }) | null;
     if (tg?.openTelegramLink) tg.openTelegramLink(url);
@@ -768,7 +759,7 @@ function ZaletyInner() {
       )}
 
       {state === 'ok' && data && choice && !picking && view === 'ref' && data.ref && (
-        <RefScreen refInfo={data.ref} more={data.more} all={data.all} onShare={share} onCopy={() => { void copyLink(); }} copied={copied} onBack={() => setView('main')} />
+        <RefScreen refInfo={data.ref} more={data.more} all={data.all} open={(data.base ?? 3) + (data.bonus ?? 0)} onShare={share} onCopy={() => { void copyLink(); }} copied={copied} onBack={() => setView('main')} />
       )}
 
       {state === 'ok' && data && choice && !picking && view === 'pick' && (() => {
@@ -809,11 +800,11 @@ function ZaletyInner() {
               <span>Неделя от {ddmm(data.week)}</span>
               {!data.member && data.more > 0 ? (
                 <button type="button" className="zl-link" onClick={() => document.getElementById('zl-subcard')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
-                  {data.picks.length} из {data.picks.length + data.more} · открыть все
+                  {data.picks.length} из {data.picks.length + data.more} · открыть ещё
                 </button>
               ) : data.ref && !data.all && data.more > 0 ? (
                 <button type="button" className="zl-link" onClick={() => openRef('top')}>
-                  {data.picks.length} из {data.picks.length + data.more} · открыть все
+                  {data.picks.length} из {data.picks.length + data.more} · открыть ещё
                 </button>
               ) : (
                 <span>{data.week === latest ? 'следующие в понедельник' : ''}</span>
@@ -841,8 +832,8 @@ function ZaletyInner() {
             }} onSeen={() => track('sub_screen', { more: data.more })} busy={busy} note={subNote} />
           )}
           {data.ref && !data.all && data.more > 0 && <LockedCard more={data.more} onOpen={() => openRef('bottom')} />}
-          {data.ref && data.all && (
-            <button type="button" className="zl-ghost" onClick={() => openRef('done')}>Позвать ещё друзей</button>
+          {data.ref && !data.all && data.more === 0 && (
+            <button type="button" className="zl-ghost" onClick={() => openRef('done')}>+1 залёт в неделю за каждого друга</button>
           )}
           <SoonList onOpen={(k) => { haptic(tgRef.current, 'light'); track('soon_view', { f: k }); feedY.current = window.scrollY; setSoon(k); setView('soon'); window.scrollTo({ top: 0 }); }} />
           {data.offer && <OfferCard kind={data.offer} onTrack={track} />}
