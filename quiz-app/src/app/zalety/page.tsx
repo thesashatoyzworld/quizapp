@@ -264,7 +264,6 @@ function PickCard({ p, onOpen, onTrack, subTitle, onMore, niche }: { p: Pick; on
 /** Before the channel: one hit is open, the rest of the week waits behind the subscription. */
 function SubCard({ more, open, onSubscribe, onRetry, onSeen, busy, note }: { more: number; open: number; onSubscribe: () => void; onRetry: () => void; onSeen: () => void; busy: boolean; note: string | null }) {
   const ref = useRef<HTMLElement>(null);
-  const rest = more - open;
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === 'undefined') { onSeen(); return; }
@@ -276,9 +275,7 @@ function SubCard({ more, open, onSubscribe, onRetry, onSeen, busy, note }: { mor
   return (
     <section className="zl-card zl-subcard" id="zl-subcard" ref={ref}>
       <div className="zl-title">Подпишись на канал и открой ещё {open} {plural(open, 'залёт', 'залёта', 'залётов')}</div>
-      <p className="zl-p">{rest > 0
-        ? `Всего на этой неделе в твоей нише ${more + 1} ${plural(more + 1, 'залёт', 'залёта', 'залётов')}. После подписки откроются ещё ${open}, остальные ${rest} открываются за друзей: +1 залёт в неделю за каждого.`
-        : 'Подпишись на мой канал и нажми «Я подписался».'}</p>
+      <p className="zl-p">Подпишись на мой канал и нажми «Я подписался».</p>
       <button type="button" className="zl-cta" onClick={onSubscribe}>Подписаться на канал</button>
       <button type="button" className="zl-ghost" disabled={busy} onClick={onRetry}>{busy ? 'Проверяю…' : 'Я подписался'}</button>
       {note && <div className="zl-error" role="status">{note}</div>}
