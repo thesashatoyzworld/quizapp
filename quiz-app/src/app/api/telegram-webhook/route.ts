@@ -1322,7 +1322,7 @@ export async function POST(request: NextRequest) {
         }
         await sendBotMessage(
           chatId,
-          `${firstName}, привет!${fromWho ? ` Тебя позвал ${fromWho}.` : ''}\n\nЭто «Залёты ниши»: выбираешь свою нишу, и каждый понедельник получаешь 3 рилса, которые в ней залетели. Почему залетели и какой заход взять себе.\n\nОткрывай по кнопке ниже.`,
+          `${firstName}, привет!${fromWho ? ` Тебя позвал ${fromWho}.` : ''}\n\nЭто «Залёты ниши»: выбираешь свою нишу и смотришь рилсы, которые залетели в ней на этой неделе. Почему залетели и какой заход взять себе. Новые каждый понедельник.\n\nОткрывай по кнопке ниже.`,
           { inline_keyboard: [[{ text: 'Открыть залёты', web_app: { url: 'https://world.thesashatoyz.com/zalety' } }]] },
           null, // plain text: names may contain <, & or _
         );
