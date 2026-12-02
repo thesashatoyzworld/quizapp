@@ -20,6 +20,8 @@ export const UI_EVENTS = [
   'sub_screen',    // subscribe screen shown
   'sub_click',     // «Подписаться на канал» pressed (the card after the one open hit)
   'sub_retry',     // «Я подписался» pressed
+  'soon_view',     // a «скоро» tool opened (meta.f: insta | prodaj | karuseli)
+  'soon_want',     // «Сообщить, когда запустим» (meta.f): notify these people at launch
   'js_error',      // window error / unhandled rejection (meta.msg)
   'api_error',     // a call to the cabinet failed (meta.status, path)
   'time',          // engaged time since the last ping (meta.ms): page on screen and a touch/scroll in the last 15 s

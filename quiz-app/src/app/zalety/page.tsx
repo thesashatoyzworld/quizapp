@@ -200,6 +200,60 @@ function LockedCard({ more, onOpen }: { more: number; onOpen: () => void }) {
   );
 }
 
+// 02.12 Sasha: the next tools, shown as «скоро» screens; «Сообщить, когда запустим» measures who wants which.
+type Soon = 'insta' | 'prodaj' | 'karuseli';
+const SOON: Record<Soon, { title: string; short: string; text: string; points: string[] }> = {
+  insta: {
+    title: 'Подключение Instagram',
+    short: 'Анализ твоего профиля',
+    text: 'Подключаешь свой Instagram одной кнопкой, и я разбираю твой профиль: какие рилсы залетели и почему, что из них повторять, а что не работает.',
+    points: ['Твой обычный охват и залёты на его фоне', 'Что сохраняют и пересылают чаще', 'Только чтение: публиковать ничего не будем'],
+  },
+  prodaj: {
+    title: 'Продающий контент',
+    short: 'Рилсы, которые приводят клиентов',
+    text: 'Не просто залёты по просмотрам, а рилсы твоей ниши, после которых люди пишут и покупают: по комментариям и заявкам под ними.',
+    points: ['Рилсы, под которыми спрашивают цену и пишут «хочу»', 'Какой заход ведёт к заявке', 'Каждую неделю по твоей нише'],
+  },
+  karuseli: {
+    title: 'Карусели',
+    short: 'Залёты каруселей в твоей нише',
+    text: 'То же, что залёты рилсов, только для каруселей: какие карусели в твоей нише залетели на этой неделе и какой заход взять себе.',
+    points: ['Обложки, которые залетели', 'Почему их сохраняют', 'Каждую неделю по твоей нише'],
+  },
+};
+
+function SoonList({ onOpen }: { onOpen: (k: Soon) => void }) {
+  return (
+    <section className="zl-soon">
+      <div className="zl-soon-h">Скоро в залётах</div>
+      {(Object.keys(SOON) as Soon[]).map((k) => (
+        <button key={k} type="button" className="zl-soon-row" onClick={() => onOpen(k)}>
+          <span><b>{SOON[k].title}</b><span>{SOON[k].short}</span></span>
+          <span className="zl-soon-tag">скоро</span>
+        </button>
+      ))}
+    </section>
+  );
+}
+
+function SoonScreen({ k, inTg, wanted, onWant, onBack }: { k: Soon; inTg: boolean; wanted: boolean; onWant: () => void; onBack: () => void }) {
+  const f = SOON[k];
+  return (
+    <section className="zl-refs">
+      {!inTg && <button type="button" className="zl-back zl-back-btn" onClick={onBack}>‹ К залётам</button>}
+      <div className="zl-soon-tag zl-soon-tag-big">в разработке</div>
+      <h1 className="zl-refs-h">{f.title}</h1>
+      <p className="zl-p">{f.text}</p>
+      <ul className="zl-soon-points">{f.points.map((x) => <li key={x}>{x}</li>)}</ul>
+      {wanted
+        ? <p className="zl-p zl-soon-done">Готово. Напишу в бот, как только запустим.</p>
+        : <button type="button" className="zl-cta" onClick={onWant}>Сообщить, когда запустим</button>}
+      <button type="button" className="zl-ghost" onClick={onBack}>К залётам</button>
+    </section>
+  );
+}
+
 function RefScreen({ refInfo, more, all, onShare, onCopy, copied, onBack }: {
   refInfo: Ref; more: number; all: boolean; onShare: () => void; onCopy: () => void; copied: boolean; onBack: () => void;
 }) {
@@ -242,7 +296,9 @@ function ZaletyInner() {
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [view, setView] = useState<'main' | 'ref'>('main');
+  const [view, setView] = useState<'main' | 'ref' | 'soon'>('main');
+  const [soon, setSoon] = useState<Soon>('insta');
+  const [wanted, setWanted] = useState<Soon[]>([]);
   const [copied, setCopied] = useState(false);
   const [other, setOther] = useState(false);
   const [custom, setCustom] = useState('');
@@ -279,7 +335,7 @@ function ZaletyInner() {
     if (!bb || !inTg) return;
     const back = () => {
       haptic(tgRef.current, 'light');
-      if (view === 'ref') setView('main');
+      if (view === 'ref' || view === 'soon') setView('main');
       else if (pending) setPending(null);
       else if (picking && data?.choice?.niche) setPicking(false);
       else window.location.href = '/dostup';
@@ -585,6 +641,11 @@ function ZaletyInner() {
         <RefScreen refInfo={data.ref} more={data.more} all={data.all} onShare={share} onCopy={() => { void copyLink(); }} copied={copied} onBack={() => setView('main')} />
       )}
 
+      {state === 'ok' && data && choice && !picking && view === 'soon' && (
+        <SoonScreen k={soon} inTg={inTg} wanted={wanted.includes(soon)} onBack={() => setView('main')}
+          onWant={() => { haptic(tgRef.current, 'success'); track('soon_want', { f: soon }); setWanted((w) => [...w, soon]); }} />
+      )}
+
       {state === 'ok' && data && choice && !picking && view === 'main' && (
         <>
           {data.paid && data.weeks.length > 1 && (
@@ -637,6 +698,7 @@ function ZaletyInner() {
           {data.ref && data.all && (
             <button type="button" className="zl-ghost" onClick={() => openRef('done')}>Позвать ещё друзей</button>
           )}
+          <SoonList onOpen={(k) => { haptic(tgRef.current, 'light'); track('soon_view', { f: k }); setSoon(k); setView('soon'); window.scrollTo({ top: 0 }); }} />
           {data.offer && <OfferCard kind={data.offer} onTrack={track} />}
         </>
       )}
@@ -801,6 +863,18 @@ function ZaletyInner() {
         .zl-locked span:last-child { color: var(--zl-accent); font-weight: 700; font-size: 14px; }
         .zl-refs { padding-top: 4px; }
         .zl-back-btn { background: none; border: none; cursor: pointer; font-family: inherit; }
+        .zl-soon { margin-top: 28px; }
+        .zl-soon-h { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--zl-muted); margin-bottom: 10px; }
+        .zl-soon-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px;
+          padding: 12px 16px; margin-bottom: 8px; background: var(--zl-surface); border: 1px solid var(--zl-line); border-radius: 16px;
+          color: var(--zl-text); font-family: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }
+        .zl-soon-row > span:first-child { display: flex; flex-direction: column; gap: 2px; }
+        .zl-soon-row b { font-size: 16px; }
+        .zl-soon-row > span:first-child > span { font-size: 14px; color: var(--zl-muted); }
+        .zl-soon-tag { flex: none; font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 99px; background: var(--zl-accent-soft); color: var(--zl-accent); }
+        .zl-soon-tag-big { display: inline-block; margin: 8px 0 10px; }
+        .zl-soon-points { margin: 14px 0 20px; padding-left: 20px; font-size: 16px; line-height: 1.5; }
+        .zl-soon-done { color: var(--zl-good); font-weight: 600; }
         .zl-refs-h { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 26px; line-height: 1.12; letter-spacing: -0.02em; margin: 6px 0 10px; text-wrap: balance; }
         .zl-steps { list-style: none; counter-reset: s; margin: 6px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
         .zl-steps li { counter-increment: s; position: relative; padding: 12px 14px 12px 52px; border-radius: 14px; background: var(--zl-surface); border: 1px solid var(--zl-line); }
