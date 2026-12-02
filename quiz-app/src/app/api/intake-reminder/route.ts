@@ -26,6 +26,9 @@ export async function POST(request: NextRequest) {
   if (!intake) return NextResponse.json({ ok: true, skipped: 'not found' });
   if (intake.status === 'done') return NextResponse.json({ ok: true, skipped: 'done' });
   if (intake.remindedAt) return NextResponse.json({ ok: true, skipped: 'already reminded' });
+  // Бронь 360: приглашение (через 2 дня) и напоминание шлёт цепочка брони (lib/bron360), интервью в кабинете.
+  // Это общее напоминание пришло бы через сутки после оплаты, раньше самого приглашения.
+  if (intake.track === '360') return NextResponse.json({ ok: true, skipped: 'bron360 chain reminds itself' });
   // Ссылка выдана вслепую и по ней ещё не переходили: писать некому.
   if (intake.telegramId === null) return NextResponse.json({ ok: true, skipped: 'not claimed yet' });
 
