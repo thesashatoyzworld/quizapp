@@ -299,6 +299,13 @@ function ZaletyInner() {
   const [view, setView] = useState<'main' | 'ref' | 'soon'>('main');
   const [soon, setSoon] = useState<Soon>('insta');
   const [wanted, setWanted] = useState<Soon[]>([]);
+  // Back from the referral or a «скоро» screen lands where the person was in the feed, not at the top.
+  const feedY = useRef<number | null>(null);
+  useEffect(() => {
+    if (view !== 'main' || feedY.current === null) return;
+    const y = feedY.current; feedY.current = null;
+    requestAnimationFrame(() => window.scrollTo({ top: y }));
+  }, [view]);
   const [copied, setCopied] = useState(false);
   const [other, setOther] = useState(false);
   const [custom, setCustom] = useState('');
@@ -481,6 +488,7 @@ function ZaletyInner() {
   function openRef(from: string) {
     haptic(tgRef.current, 'light');
     track('ref_view', { from, more: data?.more ?? 0, all: !!data?.all });
+    feedY.current = window.scrollY;
     setView('ref'); setCopied(false); window.scrollTo({ top: 0 });
   }
 
@@ -698,7 +706,7 @@ function ZaletyInner() {
           {data.ref && data.all && (
             <button type="button" className="zl-ghost" onClick={() => openRef('done')}>Позвать ещё друзей</button>
           )}
-          <SoonList onOpen={(k) => { haptic(tgRef.current, 'light'); track('soon_view', { f: k }); setSoon(k); setView('soon'); window.scrollTo({ top: 0 }); }} />
+          <SoonList onOpen={(k) => { haptic(tgRef.current, 'light'); track('soon_view', { f: k }); feedY.current = window.scrollY; setSoon(k); setView('soon'); window.scrollTo({ top: 0 }); }} />
           {data.offer && <OfferCard kind={data.offer} onTrack={track} />}
         </>
       )}
