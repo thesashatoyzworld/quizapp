@@ -121,8 +121,53 @@ function TelegramLoginButton() {
   return <div ref={ref} className="zl-tg-login" />;
 }
 
+// 02.12 Sasha: a ready prompt to paste into ChatGPT/Claude and get one's own reel built on this hit.
+function reelPrompt(p: Pick, niche: string) {
+  return [
+    `Ты сценарист коротких вертикальных видео (Reels). Помоги мне снять свой рилс по примеру ролика, который недавно залетел в нише «${niche}».`,
+    '',
+    'ПРИМЕР',
+    p.about ? `О чём: ${p.about}` : null,
+    `Цифры: ${p.plays.toLocaleString('ru-RU')} просмотров, обычно у автора ${p.median.toLocaleString('ru-RU')} (в ${String(p.x).replace('.', ',')} раза больше).`,
+    p.hook ? `Первые секунды: «${p.hook.replace(/^[«"]|[»"]$/g, '')}»` : null,
+    p.why ? `Почему залетел: ${p.why}` : null,
+    p.zahod ? `Заход: ${p.zahod}` : null,
+    p.speech ? `Текст ролика: ${p.speech.slice(0, 2500)}` : null,
+    '',
+    'ОБО МНЕ',
+    `Моя ниша: ${niche}. Чем я занимаюсь и кому помогаю: [напиши 1-2 предложения]`,
+    'Пример из моей работы, история клиента или частый вопрос: [напиши]',
+    '',
+    'ЗАДАЧА',
+    'Сначала задай мне 3 коротких вопроса, если чего-то не хватает. Потом напиши сценарий моего рилса на 30-45 секунд по тому же заходу, но про мою работу:',
+    '1) первая фраза, которая останавливает ленту, 3 варианта;',
+    '2) текст ролика по секундам, разговорно, как я говорю вслух;',
+    '3) что показывать в кадре и текст на экране;',
+    '4) подпись к рилсу и призыв в конце.',
+    'Не копируй пример дословно: бери механику, а не слова.',
+  ].filter((x) => x !== null).join('\n');
+}
+
+function PromptBlock({ p, niche, onTrack }: { p: Pick; niche: string; onTrack: Track }) {
+  const [done, setDone] = useState(false);
+  const text = reelPrompt(p, niche);
+  const copy = async () => {
+    haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'success');
+    onTrack('prompt_copy', { code: p.code });
+    try { await navigator.clipboard.writeText(text); setDone(true); }
+    catch { window.prompt('Скопируй промпт', text); }
+  };
+  return (
+    <div className="zl-prompt">
+      <div className="zl-h">Собрать свой рилс через нейросеть</div>
+      <p>Скопируй промпт и вставь в ChatGPT или Claude. Нейросеть спросит про твою работу и напишет сценарий по этому заходу.</p>
+      <button type="button" className="zl-cta" onClick={() => { void copy(); }}>{done ? 'Промпт скопирован ✓' : 'Скопировать промпт'}</button>
+    </div>
+  );
+}
+
 // compact (02.12 Sasha): in the feed only the cover, numbers and the start of «Заход себе»; the full breakdown opens inside.
-function PickCard({ p, onOpen, onTrack, subTitle, onMore }: { p: Pick; onOpen: (url: string) => void; onTrack: Track; subTitle?: string; onMore?: () => void }) {
+function PickCard({ p, onOpen, onTrack, subTitle, onMore, niche }: { p: Pick; onOpen: (url: string) => void; onTrack: Track; subTitle?: string; onMore?: () => void; niche?: string }) {
   const ref = useRef<HTMLElement>(null);
   // One card_view per card and session: shows how far down people actually scroll.
   useEffect(() => {
@@ -199,6 +244,7 @@ function PickCard({ p, onOpen, onTrack, subTitle, onMore }: { p: Pick; onOpen: (
             <p>{p.speech}</p>
           </details>
         )}
+        {niche && <PromptBlock p={p} niche={niche} onTrack={onTrack} />}
         <button type="button" className="zl-open" onClick={() => open('button')}>Смотреть рилс →</button>
         </>)}
       </div>
@@ -722,7 +768,8 @@ function ZaletyInner() {
         return (
           <section className="zl-pickview">
             {!inTg && <button type="button" className="zl-back zl-back-btn" onClick={() => setView('main')}>‹ К залётам</button>}
-            <PickCard p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined} />
+            <PickCard p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined}
+              niche={choice.title + (p.sub && subTitles[p.sub] ? ` (${subTitles[p.sub].toLowerCase()})` : '')} />
             <button type="button" className="zl-ghost" onClick={() => setView('main')}>К залётам</button>
           </section>
         );
@@ -974,6 +1021,9 @@ function ZaletyInner() {
         .zl-speech summary::after { content: '▾'; margin-left: auto; color: var(--zl-muted); }
         .zl-speech[open] summary::after { content: '▴'; }
         .zl-speech p { margin: 0 0 14px; font-size: 15px; line-height: 1.5; color: var(--zl-muted); white-space: pre-wrap; }
+        .zl-prompt { margin: 4px 0 14px; padding: 16px; border-radius: 16px; background: var(--zl-accent-soft); }
+        .zl-prompt p { margin: 6px 0 12px; font-size: 15px; line-height: 1.45; }
+        .zl-prompt .zl-cta { margin-top: 0; }
         .zl-clamp p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
         .zl-pickview .zl-pick { margin-top: 8px; }
         .zl-soon { margin-top: 28px; }

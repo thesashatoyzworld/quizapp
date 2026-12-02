@@ -12,6 +12,7 @@ export const UI_EVENTS = [
   'card_view',     // a reel card scrolled into view (meta.pos, code)
   'pick_open',     // «Разбор →» / the cover in the feed: the full breakdown opened (meta.pos, code)
   'speech_open',   // «Текст ролика» unfolded (meta.code)
+  'prompt_copy',   // «Скопировать промпт» inside the breakdown (meta.code)
   'reel_open',     // «Смотреть рилс» or the cover (meta.pos, code)
   'ref_view',      // referral screen opened (meta.from: top | bottom | done)
   'ref_copy',      // «Скопировать ссылку»
