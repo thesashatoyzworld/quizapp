@@ -241,9 +241,10 @@ export async function sendOptOpen(tg: number): Promise<void> {
 /** Через 2 дня после брони: приглашение на интервью; через сутки после него, если не начал, одно напоминание.
  *  Только тем, у кого анкета трека 360 и она ещё не начата. */
 async function sendIntakeInvite(tg: number, now: Date): Promise<'invite' | 'remind' | null> {
-  const intake = await prisma.intake.findUnique({ where: { telegramId: BigInt(tg) }, select: { track: true, status: true } });
+  const intake = await prisma.intake.findUnique({ where: { telegramId: BigInt(tg) }, select: { track: true, status: true, startedAt: true } });
   if (!intake || intake.track !== '360' || intake.status !== 'invited') return null;
-  const kb = { inline_keyboard: [[{ text: START_BUTTON, callback_data: 'intake:start' }]] };
+  // Интервью идёт в кабинете (/intervyu): статус там остаётся 'invited' до конца, поэтому «начал» = startedAt.
+  const kb = { inline_keyboard: [[{ text: START_BUTTON, web_app: { url: `${CABINET}/intervyu` } }]] };
   const invited = await prisma.event.findFirst({ where: { type: EV.invite, telegramId: BigInt(tg) }, select: { createdAt: true } });
   if (!invited) {
     const r = await sendBotMessage(tg, INTAKE_INVITE_TEXT, kb, null, 'bron360');
@@ -253,6 +254,7 @@ async function sendIntakeInvite(tg: number, now: Date): Promise<'invite' | 'remi
   if (now.getTime() - invited.createdAt.getTime() < DAY - 4 * 3600_000) return null;
   const reminded = await prisma.event.findFirst({ where: { type: EV.remind, telegramId: BigInt(tg) }, select: { id: true } });
   if (reminded) return null;
+  if (intake.startedAt) return null;
   const r = await sendBotMessage(tg, INTAKE_REMIND_TEXT, kb, null, 'bron360');
   if (r.ok) { await prisma.event.create({ data: { type: EV.remind, source: 'bron360', telegramId: BigInt(tg) } }); return 'remind'; }
   return null;
