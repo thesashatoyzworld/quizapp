@@ -242,10 +242,10 @@ function SoonScreen({ k, inTg, wanted, onWant, onBack }: { k: Soon; inTg: boolea
   return (
     <section className="zl-refs">
       {!inTg && <button type="button" className="zl-back zl-back-btn" onClick={onBack}>‹ К залётам</button>}
-      <div className="zl-soon-tag zl-soon-tag-big">в разработке</div>
+      <div className="zl-soon-top"><span className="zl-soon-tag">в разработке</span></div>
       <h1 className="zl-refs-h">{f.title}</h1>
       <p className="zl-p">{f.text}</p>
-      <ul className="zl-soon-points">{f.points.map((x) => <li key={x}>{x}</li>)}</ul>
+      <div className="zl-soon-points">{f.points.map((x) => <div key={x}>{x}</div>)}</div>
       {wanted
         ? <p className="zl-p zl-soon-done">Готово. Напишу в бот, как только запустим.</p>
         : <button type="button" className="zl-cta" onClick={onWant}>Сообщить, когда запустим</button>}
@@ -872,8 +872,10 @@ function ZaletyInner() {
         .zl-soon-row b { font-size: 16px; }
         .zl-soon-row > span:first-child > span { font-size: 14px; color: var(--zl-muted); }
         .zl-soon-tag { flex: none; font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 99px; background: var(--zl-accent-soft); color: var(--zl-accent); }
-        .zl-soon-tag-big { display: table; margin: 8px 0 10px; }
-        .zl-soon-points { list-style: disc; margin: 14px 0 20px; padding-left: 22px; font-size: 16px; line-height: 1.5; }
+        .zl-soon-top { margin: 10px 0 12px; }
+        .zl-soon-points { margin: 14px 0 20px; font-size: 16px; line-height: 1.45; display: grid; gap: 8px; }
+        .zl-soon-points > div { position: relative; padding-left: 20px; }
+        .zl-soon-points > div::before { content: ''; position: absolute; left: 4px; top: .55em; width: 7px; height: 7px; border-radius: 50%; background: var(--zl-accent); }
         .zl-soon-done { color: var(--zl-good); font-weight: 600; }
         .zl-refs-h { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 26px; line-height: 1.12; letter-spacing: -0.02em; margin: 6px 0 10px; text-wrap: balance; }
         .zl-steps { list-style: none; counter-reset: s; margin: 6px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
