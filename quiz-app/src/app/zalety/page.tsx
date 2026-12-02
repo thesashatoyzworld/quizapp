@@ -14,7 +14,8 @@ type ClarityFn = (...args: unknown[]) => void;
 
 type Sub = { id: string; title: string };
 type Niche = { id: string; title: string; subs: Sub[] };
-type Pick = { pos: number; code: string; author: string; url: string; plays: number; median: number; x: number; posted: string | null; why: string; zahod: string; sub: string | null; near?: boolean };
+type Pick = { pos: number; code: string; author: string; url: string; plays: number; median: number; x: number; posted: string | null; why: string; zahod: string; sub: string | null; near?: boolean;
+  about?: string | null; hook?: string | null; steps?: string[] | null; speech?: string | null; duration?: number | null };
 const ALL_SUBS = 'all';
 type Offer = 'potok' | '360';
 type Ref = { link: string; invited: number; credited: number };
@@ -153,15 +154,27 @@ function PickCard({ p, onOpen, onTrack, subTitle, onMore }: { p: Pick; onOpen: (
         {p.near && subTitle && <div className="zl-near">Соседнее направление: {subTitle.toLowerCase()}. Заход переносится</div>}
         {onMore ? (
           <>
-            {p.zahod && (
-              <div className="zl-block zl-zahod zl-clamp">
-                <div className="zl-h">Заход себе</div>
-                <p>{p.zahod}</p>
+            {(p.about || p.why) && (
+              <div className="zl-block zl-clamp">
+                <div className="zl-h">О чём ролик</div>
+                <p>{p.about || p.why}</p>
               </div>
             )}
             <button type="button" className="zl-open" onClick={onMore}>Разбор →</button>
           </>
         ) : (<>
+        {p.about && (
+          <div className="zl-block">
+            <div className="zl-h">О чём ролик</div>
+            <p>{p.about}</p>
+          </div>
+        )}
+        {p.hook && (
+          <div className="zl-block">
+            <div className="zl-h">Первые секунды</div>
+            <p>«{p.hook.replace(/^[«"]|[»"]$/g, '')}»</p>
+          </div>
+        )}
         {p.why && (
           <div className="zl-block">
             <div className="zl-h">Почему залетел</div>
@@ -173,6 +186,18 @@ function PickCard({ p, onOpen, onTrack, subTitle, onMore }: { p: Pick; onOpen: (
             <div className="zl-h">Заход себе</div>
             <p>{p.zahod}</p>
           </div>
+        )}
+        {p.steps && p.steps.length > 0 && (
+          <div className="zl-block">
+            <div className="zl-h">Как повторить у себя</div>
+            <ol className="zl-steps-list">{p.steps.map((x) => <li key={x}>{x}</li>)}</ol>
+          </div>
+        )}
+        {p.speech && (
+          <details className="zl-speech" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) onTrack('speech_open', { code: p.code }); }}>
+            <summary>Текст ролика{p.duration ? ` · ${p.duration} с` : ''}</summary>
+            <p>{p.speech}</p>
+          </details>
         )}
         <button type="button" className="zl-open" onClick={() => open('button')}>Смотреть рилс →</button>
         </>)}
@@ -943,6 +968,12 @@ function ZaletyInner() {
         .zl-dot { width: 22px; height: 44px; padding: 0; border: none; background: none; cursor: pointer; position: relative; touch-action: manipulation; }
         .zl-dot::after { content: ''; position: absolute; left: 7px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--zl-line); }
         .zl-dot-on::after { background: var(--zl-accent); }
+        .zl-steps-list { margin: 6px 0 0; padding-left: 22px; list-style: decimal; display: grid; gap: 6px; font-size: 16px; line-height: 1.45; }
+        .zl-speech { margin: 4px 0 14px; border: 1px solid var(--zl-line); border-radius: 14px; padding: 0 14px; }
+        .zl-speech summary { min-height: 48px; display: flex; align-items: center; font-weight: 700; font-size: 15px; cursor: pointer; list-style: none; }
+        .zl-speech summary::after { content: '▾'; margin-left: auto; color: var(--zl-muted); }
+        .zl-speech[open] summary::after { content: '▴'; }
+        .zl-speech p { margin: 0 0 14px; font-size: 15px; line-height: 1.5; color: var(--zl-muted); white-space: pre-wrap; }
         .zl-clamp p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
         .zl-pickview .zl-pick { margin-top: 8px; }
         .zl-soon { margin-top: 28px; }

@@ -22,6 +22,12 @@ export type Pick = {
   why: string;
   zahod: string;
   sub: string | null;
+  /** 02.12: one line «о чём» for the card; the breakdown inside: first seconds, steps, the reel's text. */
+  about: string | null;
+  hook: string | null;
+  steps: string[] | null;
+  speech: string | null;
+  duration: number | null;
   /** From another sub of the niche: shown after the person's own sub ran out. */
   near?: boolean;
 };
@@ -74,6 +80,9 @@ export async function syncZalety(body: SyncBody) {
         plays: int(p.plays), median: int(p.median), x: typeof p.x === 'number' ? p.x : 0,
         posted: str(p.date, 10) || null, why: str(p.why, 600), zahod: str(p.zahod, 600),
         sub: known.has(str(p.sub, 40)) ? str(p.sub, 40) : null,
+        about: str(p.about, 160) || null, hook: str(p.hook, 200) || null,
+        steps: Array.isArray(p.steps) ? p.steps.map((x: unknown) => str(x, 140)).filter(Boolean).slice(0, 3) : null,
+        speech: str(p.speech, 4000) || null, duration: p.duration ? int(p.duration) : null,
       });
     });
   }
@@ -86,8 +95,9 @@ export async function syncZalety(body: SyncBody) {
     }
     await tx.$executeRaw`DELETE FROM zalety_picks WHERE week = ${week}`;
     for (const p of picks) {
-      await tx.$executeRaw`INSERT INTO zalety_picks (week, niche, pos, code, author, url, plays, median, x, posted, why, zahod, sub)
-        VALUES (${week}, ${p.niche}, ${p.pos}, ${p.code}, ${p.author}, ${p.url}, ${p.plays}, ${p.median}, ${p.x}, ${p.posted}, ${p.why}, ${p.zahod}, ${p.sub})`;
+      await tx.$executeRaw`INSERT INTO zalety_picks (week, niche, pos, code, author, url, plays, median, x, posted, why, zahod, sub, about, hook, steps, speech, duration)
+        VALUES (${week}, ${p.niche}, ${p.pos}, ${p.code}, ${p.author}, ${p.url}, ${p.plays}, ${p.median}, ${p.x}, ${p.posted}, ${p.why}, ${p.zahod}, ${p.sub},
+          ${p.about}, ${p.hook}, ${p.steps ? JSON.stringify(p.steps) : null}::jsonb, ${p.speech}, ${p.duration})`;
     }
   }, { timeout: 30_000 });
   const covers = await saveCovers(body.covers || {});
@@ -123,7 +133,7 @@ export async function latestWeek(): Promise<string | null> {
  *  the whole niche, then the other subs marked near (the free view shows the first FREE_PICKS). */
 export async function picksFor(niche: string, week: string, sub: string | null = null): Promise<Pick[]> {
   const rows = await prisma.$queryRaw<(Omit<Pick, 'x'> & { x: number })[]>`
-    SELECT pos, code, author, url, plays, median, x, posted, why, zahod, sub
+    SELECT pos, code, author, url, plays, median, x, posted, why, zahod, sub, about, hook, steps, speech, duration
     FROM zalety_picks WHERE week = ${week} AND niche = ${niche} ORDER BY pos`;
   const all = rows.map((r) => ({ ...r, x: Number(r.x) }));
   if (!sub || sub === ALL_SUBS) return all;
