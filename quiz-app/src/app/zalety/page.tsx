@@ -15,7 +15,7 @@ type ClarityFn = (...args: unknown[]) => void;
 type Sub = { id: string; title: string };
 type Niche = { id: string; title: string; subs: Sub[] };
 type Pick = { pos: number; code: string; author: string; url: string; plays: number; median: number; x: number; posted: string | null; why: string; zahod: string; sub: string | null; near?: boolean;
-  about?: string | null; hook?: string | null; steps?: string[] | null; speech?: string | null; duration?: number | null };
+  about?: string | null; hook?: string | null; steps?: string[] | null; structure?: { name: string; sec: string; what: string }[] | null; speech?: string | null; duration?: number | null };
 const ALL_SUBS = 'all';
 type Offer = 'potok' | '360';
 type Ref = { link: string; invited: number; credited: number };
@@ -130,6 +130,7 @@ function reelPrompt(p: Pick, niche: string) {
     p.about ? `О чём: ${p.about}` : null,
     `Цифры: ${p.plays.toLocaleString('ru-RU')} просмотров, обычно у автора ${p.median.toLocaleString('ru-RU')} (×${String(p.x).replace('.', ',')} к обычному).`,
     p.hook ? `Первые секунды: «${p.hook.replace(/^[«"]|[»"]$/g, '')}»` : null,
+    p.structure && p.structure.length ? `Структура по блокам:\n${p.structure.map((b, i) => `${i + 1}. ${b.name}${b.sec ? ` (${b.sec} с)` : ''}: ${b.what}`).join('\n')}` : null,
     p.why ? `Почему залетел: ${p.why}` : null,
     p.zahod ? `Заход: ${p.zahod}` : null,
     p.speech ? `Текст ролика: ${p.speech.slice(0, 2500)}` : null,
@@ -141,7 +142,7 @@ function reelPrompt(p: Pick, niche: string) {
     'ЗАДАЧА',
     'Сначала задай мне 3 коротких вопроса, если чего-то не хватает. Потом напиши сценарий моего рилса на 30-45 секунд по тому же заходу, но про мою работу:',
     '1) первая фраза, которая останавливает ленту, 3 варианта;',
-    '2) текст ролика по секундам, разговорно, как я говорю вслух;',
+    p.structure && p.structure.length ? '2) текст ролика по тем же блокам, что в примере (название блока и секунды), разговорно, как я говорю вслух;' : '2) текст ролика по секундам, разговорно, как я говорю вслух;',
     '3) что показывать в кадре и текст на экране;',
     '4) подпись к рилсу и призыв в конце.',
     'Не копируй пример дословно: бери механику, а не слова.',
@@ -218,6 +219,14 @@ function PickCard({ p, onOpen, onTrack, subTitle, onMore, niche }: { p: Pick; on
           <div className="zl-block">
             <div className="zl-h">Первые секунды</div>
             <p>«{p.hook.replace(/^[«"]|[»"]$/g, '')}»</p>
+          </div>
+        )}
+        {p.structure && p.structure.length > 0 && (
+          <div className="zl-block">
+            <div className="zl-h">Структура ролика</div>
+            <ol className="zl-struct">{p.structure.map((b, i) => (
+              <li key={i}><div className="zl-struct-top"><b>{b.name}</b>{b.sec && <span>{b.sec} с</span>}</div><p>{b.what}</p></li>
+            ))}</ol>
           </div>
         )}
         {p.why && (
@@ -1015,6 +1024,15 @@ function ZaletyInner() {
         .zl-dot { width: 22px; height: 44px; padding: 0; border: none; background: none; cursor: pointer; position: relative; touch-action: manipulation; }
         .zl-dot::after { content: ''; position: absolute; left: 7px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--zl-line); }
         .zl-dot-on::after { background: var(--zl-accent); }
+        .zl-struct { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 0; counter-reset: zs; }
+        .zl-struct li { position: relative; padding: 0 0 14px 30px; counter-increment: zs; }
+        .zl-struct li::before { content: counter(zs); position: absolute; left: 0; top: 0; width: 22px; height: 22px; border-radius: 50%;
+          background: var(--zl-accent); color: var(--zl-on-accent); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+        .zl-struct li:not(:last-child)::after { content: ''; position: absolute; left: 10.5px; top: 26px; bottom: 4px; width: 1px; background: var(--zl-line); }
+        .zl-struct-top { display: flex; align-items: baseline; gap: 8px; }
+        .zl-struct-top b { font-size: 16px; }
+        .zl-struct-top span { font-size: 13px; color: var(--zl-muted); }
+        .zl-struct p { margin: 2px 0 0; font-size: 15.5px; line-height: 1.45; }
         .zl-steps-list { margin: 6px 0 0; padding-left: 22px; list-style: decimal; display: grid; gap: 6px; font-size: 16px; line-height: 1.45; }
         .zl-speech { margin: 4px 0 14px; border: 1px solid var(--zl-line); border-radius: 14px; padding: 0 14px; }
         .zl-speech summary { min-height: 48px; display: flex; align-items: center; font-weight: 700; font-size: 15px; cursor: pointer; list-style: none; }

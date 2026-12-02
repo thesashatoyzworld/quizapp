@@ -77,6 +77,7 @@ ALTER TABLE zalety_picks ADD COLUMN IF NOT EXISTS hook TEXT;
 ALTER TABLE zalety_picks ADD COLUMN IF NOT EXISTS steps JSONB;
 ALTER TABLE zalety_picks ADD COLUMN IF NOT EXISTS speech TEXT;
 ALTER TABLE zalety_picks ADD COLUMN IF NOT EXISTS duration INT;
+ALTER TABLE zalety_picks ADD COLUMN IF NOT EXISTS structure JSONB;
 `;
 
 const client = new pg.Client({ connectionString: process.env.DIRECT_URL || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
