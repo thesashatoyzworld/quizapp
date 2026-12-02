@@ -19,7 +19,9 @@ export default function ClarityTag() {
     if (typeof c === 'function') { try { (c as (a: string) => void)(admin ? 'stop' : 'start'); } catch { /* noop */ } }
   }, [admin]);
   if (admin) return null;
+  // The id must not be «clarity»: an element id becomes window.clarity, the snippet then thinks
+  // Clarity is already there and never loads it (02.12: no recordings at all).
   return (
-    <Script id="clarity" strategy="afterInteractive">{`(function(c,l,a,r,i,t,y){if(c[a])return;c[a]=function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","${CLARITY_ID}");`}</Script>
+    <Script id="ms-clarity-tag" strategy="afterInteractive">{`(function(c,l,a,r,i,t,y){if(c[a])return;c[a]=function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","${CLARITY_ID}");`}</Script>
   );
 }
