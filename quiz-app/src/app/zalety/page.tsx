@@ -200,6 +200,35 @@ function LockedCard({ more, onOpen }: { more: number; onOpen: () => void }) {
   );
 }
 
+// 02.12 Sasha: reel cards swipe sideways, so what comes after them (subscribe, referral, «скоро») is one
+// screen away instead of three. Scroll-snap, the next card peeks out; dots + «N из M» under the row.
+function PickCarousel({ children, count }: { children: React.ReactNode; count: number }) {
+  const row = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState(0);
+  const onScroll = () => {
+    const el = row.current; if (!el) return;
+    const w = (el.firstElementChild as HTMLElement | null)?.offsetWidth || el.clientWidth;
+    const i = Math.round(el.scrollLeft / (w + 10));
+    if (i !== at) { setAt(i); haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'select'); }
+  };
+  const go = (i: number) => {
+    const el = row.current; const card = el?.children[i] as HTMLElement | undefined;
+    if (el && card) el.scrollTo({ left: card.offsetLeft - el.offsetLeft - 16, behavior: 'smooth' });
+  };
+  if (count < 2) return <>{children}</>;
+  return (
+    <div className="zl-car">
+      <div className="zl-car-row" ref={row} onScroll={onScroll}>{children}</div>
+      <div className="zl-car-nav">
+        <div className="zl-dots">{Array.from({ length: count }, (_, i) => (
+          <button key={i} type="button" aria-label={`Залёт ${i + 1}`} className={i === at ? 'zl-dot zl-dot-on' : 'zl-dot'} onClick={() => go(i)} />
+        ))}</div>
+        <span>{at + 1} из {count}{at === 0 ? ' · листай →' : ''}</span>
+      </div>
+    </div>
+  );
+}
+
 // 02.12 Sasha: the next tools, shown as «скоро» screens; «Сообщить, когда запустим» measures who wants which.
 type Soon = 'insta' | 'prodaj' | 'karuseli';
 const SOON: Record<Soon, { title: string; short: string; text: string; points: string[] }> = {
@@ -688,7 +717,9 @@ function ZaletyInner() {
           {data.picks.length === 0 ? (
             <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
-            data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined} />)
+            <PickCarousel count={data.picks.length}>
+              {data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined} />)}
+            </PickCarousel>
           )}
           {!data.member && data.more > 0 && (
             <SubCard more={data.more} onSubscribe={() => {
@@ -871,6 +902,16 @@ function ZaletyInner() {
         .zl-locked span:last-child { color: var(--zl-accent); font-weight: 700; font-size: 14px; }
         .zl-refs { padding-top: 4px; }
         .zl-back-btn { background: none; border: none; cursor: pointer; font-family: inherit; }
+        .zl-car { margin: 0 -16px 6px; }
+        .zl-car-row { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 16px 4px;
+          scroll-padding: 0 16px; overscroll-behavior-x: contain; scrollbar-width: none; align-items: flex-start; }
+        .zl-car-row::-webkit-scrollbar { display: none; }
+        .zl-car-row > .zl-pick { flex: 0 0 calc(100% - 44px); scroll-snap-align: start; margin-bottom: 0; }
+        .zl-car-nav { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px 0; font-size: 14px; color: var(--zl-muted); }
+        .zl-dots { display: flex; }
+        .zl-dot { width: 22px; height: 44px; padding: 0; border: none; background: none; cursor: pointer; position: relative; touch-action: manipulation; }
+        .zl-dot::after { content: ''; position: absolute; left: 7px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--zl-line); }
+        .zl-dot-on::after { background: var(--zl-accent); }
         .zl-soon { margin-top: 28px; }
         .zl-soon-h { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--zl-muted); margin-bottom: 10px; }
         .zl-soon-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px;
