@@ -1021,7 +1021,7 @@ function ZaletyInner() {
         .zl-speech summary::after { content: '▾'; margin-left: auto; color: var(--zl-muted); }
         .zl-speech[open] summary::after { content: '▴'; }
         .zl-speech p { margin: 0 0 14px; font-size: 15px; line-height: 1.5; color: var(--zl-muted); white-space: pre-wrap; }
-        .zl-prompt { margin: 4px 0 14px; padding: 16px; border-radius: 16px; background: var(--zl-accent-soft); }
+        .zl-prompt { margin: 4px 0 14px; padding: 16px; border-radius: 16px; background: var(--zl-surface); border: 1.5px dashed var(--zl-accent); }
         .zl-prompt p { margin: 6px 0 12px; font-size: 15px; line-height: 1.45; }
         .zl-prompt .zl-cta { margin-top: 0; }
         .zl-clamp p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
