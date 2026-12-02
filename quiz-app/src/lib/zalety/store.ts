@@ -99,12 +99,15 @@ export async function syncZalety(body: SyncBody) {
       await tx.$executeRaw`INSERT INTO zalety_niches (id, title, ord, subs) VALUES (${n.id}, ${n.title}, ${i}, ${JSON.stringify(n.subs)}::jsonb)`;
     }
     await tx.$executeRaw`DELETE FROM zalety_picks WHERE week = ${week}`;
-    for (const p of picks) {
+    // one statement for the whole week: row by row with the reels' texts went over the 30 s transaction (02.12)
+    if (picks.length) {
+      const rows = JSON.stringify(picks.map((p) => ({ ...p, steps: p.steps ?? null, structure: p.structure && p.structure.length ? p.structure : null })));
       await tx.$executeRaw`INSERT INTO zalety_picks (week, niche, pos, code, author, url, plays, median, x, posted, why, zahod, sub, about, hook, steps, structure, speech, duration)
-        VALUES (${week}, ${p.niche}, ${p.pos}, ${p.code}, ${p.author}, ${p.url}, ${p.plays}, ${p.median}, ${p.x}, ${p.posted}, ${p.why}, ${p.zahod}, ${p.sub},
-          ${p.about}, ${p.hook}, ${p.steps ? JSON.stringify(p.steps) : null}::jsonb, ${p.structure && p.structure.length ? JSON.stringify(p.structure) : null}::jsonb, ${p.speech}, ${p.duration})`;
+        SELECT ${week}, r.niche, r.pos, r.code, r.author, r.url, r.plays, r.median, r.x, r.posted, r.why, r.zahod, r.sub, r.about, r.hook, r.steps, r.structure, r.speech, r.duration
+        FROM jsonb_to_recordset(${rows}::jsonb) AS r(niche text, pos int, code text, author text, url text, plays int, median int, x float8,
+          posted text, why text, zahod text, sub text, about text, hook text, steps jsonb, structure jsonb, speech text, duration int)`;
     }
-  }, { timeout: 30_000 });
+  }, { timeout: 60_000 });
   const covers = await saveCovers(body.covers || {});
 
   const people = await prisma.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*)::bigint AS n FROM zalety_choice WHERE niche IS NOT NULL`;
