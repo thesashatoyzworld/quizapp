@@ -97,8 +97,15 @@ export async function seatsFull(): Promise<boolean> {
   return (await seatsTaken()) >= BRON_SEATS;
 }
 
-/** Оптимизатор брони открывается на второй неделе: через 7 дней после брони. */
+/** 02.12 Sasha: оптимизатор брони открывается не на 7-й день, а после одобрения Meta: включается
+ *  переменной BRON360_OPT=1 в Vercel, тогда крон в тот же день пишет всем броням. */
+export function bronOptLive(): boolean {
+  return (process.env.BRON360_OPT || '').trim() === '1';
+}
+
+/** Оптимизатор брони: после BRON360_OPT=1 и не раньше 7 дней с брони. */
 export async function bronOptOpen(tg: number): Promise<boolean> {
+  if (!bronOptLive() && !UNIQ_ADMINS.has(tg)) return false;
   const row = await prisma.productAccess.findFirst({
     where: { telegramId: BigInt(tg), productSlug: BRON_SLUG, status: 'active', OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
     select: { createdAt: true },
@@ -267,7 +274,7 @@ export async function runBronCron(now = new Date()) {
       if (!had) { await sendUniqOpen(tg); report.uniq++; }
     }
     if (age >= 2 * DAY - 4 * 3600_000) await sendIntakeInvite(tg, now).then((r) => { if (r) report[r]++; });
-    if (age >= 7 * DAY - 6 * 3600_000) {
+    if (bronOptLive() && age >= 7 * DAY - 6 * 3600_000) {
       const had = await prisma.event.findFirst({ where: { type: EV.opt, telegramId: BigInt(tg) }, select: { id: true } });
       if (!had) { await sendOptOpen(tg); report.opt++; }
     }
