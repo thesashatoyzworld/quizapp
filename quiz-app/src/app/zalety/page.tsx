@@ -128,7 +128,7 @@ function reelPrompt(p: Pick, niche: string) {
     '',
     'ПРИМЕР',
     p.about ? `О чём: ${p.about}` : null,
-    `Цифры: ${p.plays.toLocaleString('ru-RU')} просмотров, обычно у автора ${p.median.toLocaleString('ru-RU')} (в ${String(p.x).replace('.', ',')} раза больше).`,
+    `Цифры: ${p.plays.toLocaleString('ru-RU')} просмотров, обычно у автора ${p.median.toLocaleString('ru-RU')} (×${String(p.x).replace('.', ',')} к обычному).`,
     p.hook ? `Первые секунды: «${p.hook.replace(/^[«"]|[»"]$/g, '')}»` : null,
     p.why ? `Почему залетел: ${p.why}` : null,
     p.zahod ? `Заход: ${p.zahod}` : null,
