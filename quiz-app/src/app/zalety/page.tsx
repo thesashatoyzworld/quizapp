@@ -218,13 +218,13 @@ function PickCarousel({ children, count }: { children: React.ReactNode; count: n
   if (count < 2) return <>{children}</>;
   return (
     <div className="zl-car">
-      <div className="zl-car-row" ref={row} onScroll={onScroll}>{children}</div>
       <div className="zl-car-nav">
         <div className="zl-dots">{Array.from({ length: count }, (_, i) => (
           <button key={i} type="button" aria-label={`Залёт ${i + 1}`} className={i === at ? 'zl-dot zl-dot-on' : 'zl-dot'} onClick={() => go(i)} />
         ))}</div>
         <span>{at + 1} из {count}{at === 0 ? ' · листай →' : ''}</span>
       </div>
+      <div className="zl-car-row" ref={row} onScroll={onScroll}>{children}</div>
     </div>
   );
 }
@@ -904,10 +904,15 @@ function ZaletyInner() {
         .zl-back-btn { background: none; border: none; cursor: pointer; font-family: inherit; }
         .zl-car { margin: 0 -16px 6px; }
         .zl-car-row { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 16px 4px;
-          scroll-padding: 0 16px; overscroll-behavior-x: contain; scrollbar-width: none; align-items: flex-start; }
+          scroll-padding: 0 16px; overscroll-behavior-x: contain; scrollbar-width: none; align-items: stretch; }
         .zl-car-row::-webkit-scrollbar { display: none; }
-        .zl-car-row > .zl-pick { flex: 0 0 calc(100% - 44px); scroll-snap-align: start; margin-bottom: 0; }
-        .zl-car-nav { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px 0; font-size: 14px; color: var(--zl-muted); }
+        .zl-car-row > .zl-pick { flex: 0 0 calc(100% - 44px); scroll-snap-align: start; margin-bottom: 0; display: flex; flex-direction: column; }
+        .zl-car-row > .zl-pick .zl-cover { aspect-ratio: 1 / 1; }
+        .zl-car-row > .zl-pick .zl-cover img { object-position: top; }
+        .zl-car-row > .zl-pick .zl-body { flex: 1; display: flex; flex-direction: column; }
+        .zl-car-row > .zl-pick .zl-open { margin-top: auto; }
+        .zl-car-row > .zl-pick .zl-zahod { margin-bottom: 14px; }
+        .zl-car-nav { display: flex; align-items: center; justify-content: space-between; padding: 0 16px 2px; font-size: 14px; color: var(--zl-muted); }
         .zl-dots { display: flex; }
         .zl-dot { width: 22px; height: 44px; padding: 0; border: none; background: none; cursor: pointer; position: relative; touch-action: manipulation; }
         .zl-dot::after { content: ''; position: absolute; left: 7px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--zl-line); }
