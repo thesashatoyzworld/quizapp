@@ -70,8 +70,8 @@ function keyboard(tg, test = false) {
   const pay = `${CABINET}/pay/bron360?u=${tg}&src=buyers${test ? '&k=test' : ''}`;
   return {
     inline_keyboard: [
-      [{ text: 'забронировать за 2 000 ₽', url: pay }],
-      [{ text: 'что будет внутри', url: ROADMAP_URL }],
+      [{ text: 'забронировать за 2 000 ₽', web_app: { url: pay } }],
+      [{ text: 'что будет внутри', web_app: { url: ROADMAP_URL } }],
       [{ text: 'не актуально, не присылай', callback_data: 'bron360_off' }],
     ],
   };
