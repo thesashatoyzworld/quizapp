@@ -3,7 +3,8 @@
 //
 // Аудитория: доступ potok-sprosa / uroven-t1 (активный) / uroven-t2 (любой статус), кроме:
 // т3 (им Саша пишет лично), служебных доступов, уже забронировавших, листа ожидания 360
-// (у них своя цепочка), админов и тех, кому это письмо уже ушло.
+// (у них своя цепочка; сверка по telegram_id и по нику, у 5 записей листа id нет), тех, кому уже
+// ушло письмо цепочки брони, админов и тех, кому это письмо уже ушло.
 // Зачёт хранится событием bron360_credit {credit, paid, variant}: по нему считается доплата в январе.
 //
 // Запуск из quiz-app (нужен .env.local с DATABASE_URL и BOT_TOKEN):
@@ -105,7 +106,10 @@ async function audience() {
       FROM people p JOIN acc a ON a.telegram_id = p.telegram_id
       WHERE NOT EXISTS (SELECT 1 FROM acc x WHERE x.telegram_id = p.telegram_id AND x.product_slug = 'uroven-t3')
         AND NOT EXISTS (SELECT 1 FROM product_access b WHERE b.telegram_id = p.telegram_id AND b.product_slug = 'bron-360' AND b.status = 'active')
-        AND NOT EXISTS (SELECT 1 FROM dwy_leads d WHERE d.kind = '360' AND d.telegram_id::text = p.telegram_id::text)
+        AND NOT EXISTS (SELECT 1 FROM dwy_leads d WHERE d.kind = '360' AND (d.telegram_id::text = p.telegram_id::text
+          OR EXISTS (SELECT 1 FROM users u WHERE u.telegram_id = p.telegram_id AND u.username IS NOT NULL
+            AND lower(u.username) IN (lower(regexp_replace(COALESCE(d.username, ''), '^@', '')), lower(regexp_replace(COALESCE(d.contact, ''), '^.*@', ''))))))
+        AND NOT EXISTS (SELECT 1 FROM events e WHERE e.telegram_id = p.telegram_id AND e.type = 'bron360_chain')
         AND NOT EXISTS (SELECT 1 FROM events e WHERE e.telegram_id = p.telegram_id AND e.type IN ('bron360_credit', 'bron360_optout'))
       GROUP BY p.telegram_id
       ORDER BY 1`);
