@@ -1759,7 +1759,7 @@ ${formatPrice(deal.price)} · доступ на ${formatDays(deal.days)}`,
         } else {
           // Оплата могла пройти, а вебхук ещё в пути: тогда место придёт следующим сообщением.
           await sendBotMessage(chatId, 'если ты только что оплатил, подтверждение с местом придёт сюда через минуту. если нет, бронь тут 👇', {
-            inline_keyboard: [[{ text: 'забронировать за 2 000 ₽', url: payUrl(tg, 'start') }]],
+            inline_keyboard: [[{ text: 'забронировать за 2 000 ₽', web_app: { url: payUrl(tg, 'start') } }]],
           }, null);
         }
         return NextResponse.json({ ok: true });

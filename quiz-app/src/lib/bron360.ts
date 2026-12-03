@@ -120,8 +120,8 @@ export async function bronOptOpen(tg: number): Promise<boolean> {
 function chainKeyboard(tg: number, step: number, test = false) {
   const s = CHAIN[step];
   const rows: object[][] = [];
-  if (s.roadmap) rows.push([{ text: 'смотреть роадмап', url: ROADMAP_URL }]);
-  rows.push([{ text: s.book, url: payUrl(tg, `m${step + 1}`, test) }]);
+  if (s.roadmap) rows.push([{ text: 'смотреть роадмап', web_app: { url: ROADMAP_URL } }]);
+  rows.push([{ text: s.book, web_app: { url: payUrl(tg, `m${step + 1}`, test) } }]);
   rows.push([{ text: OPT_OUT_BUTTON, callback_data: BRON_CB_OFF }]);
   return { inline_keyboard: rows };
 }
