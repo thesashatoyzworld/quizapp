@@ -35,36 +35,26 @@ const daytime = () => { const h = (new Date().getUTCHours() + 5) % 24; return h 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function text(p) {
-  const month = MONTH - p.credit;
-  const rest = MONTH - BRON - p.credit;
-  const capped = p.paid > CAP;
-  const what = p.variant === 'potok' ? 'поток' : '«новый уровень»';
-  const credit = capped
-    ? `и в счёт первого месяца засчитаю ${rub(p.credit)} ₽ из того, что ты уже платил за ${what}.`
-    : `и в счёт первого месяца засчитаю то, что ты уже платил за ${what}: ${rub(p.credit)} ₽.`;
+  // Тексты v2 (03.12, Саша: «упростить математику», по строке, «поток у т1 и т2 был, можно не писать»).
+  const month = rub(MONTH - p.credit);
   const head = p.variant === 'potok'
     ? 'ты брал «поток спроса», поэтому пишу тебе отдельно.'
-    : 'ты был со мной в «новом уровне», поэтому пишу тебе первым.';
-  const gives = p.variant === 'potok'
-    ? `сразу после брони открываются все залёты твоей ниши, а не 3 в неделю, и уникализатор без лимитов. оптимизатор откроется до старта.
-
-поток у тебя уже есть, так что к 19 января можно прийти с первыми просмотрами, а не с нуля.`
-    : `сразу после брони твоё:
-${p.hasPotok ? '' : '«поток спроса», мой продукт за 1 490 ₽: как брать заход, который уже залетел, и делать свой рилс\n'}все залёты твоей ниши, а не 3 в неделю
-уникализатор без лимитов
-
-оптимизатор откроется до старта.`;
-  return `привет, это Саша
-
-${head}
-
-открываю бронь «личного бренда на 360». старт 19 января, первые 30 мест по 10 000 ₽ в месяц, и эта цена остаётся за тобой, пока ты внутри.
-
-бронь стоит 2 000 ₽. ${credit}
-
-первый месяц выйдет ${rub(month)} вместо 10 000: 2 000 сейчас и ${rub(rest)} в январе.
-
-${gives}`;
+    : 'ты был со мной в «новом уровне», поэтому пишу тебе отдельно.';
+  const why = p.variant === 'potok' ? 'засчитываю то, что ты платил за поток.' : 'засчитываю то, что ты уже платил за «новый уровень».';
+  const lines = [
+    'привет, это Саша',
+    head,
+    `для тебя первый месяц «личного бренда на 360» стоит ${month} ₽ вместо 10 000.`,
+    why,
+    'старт 19 января.',
+    'сейчас бронь 2 000 ₽, остальное в январе.',
+    'дальше 10 000 в месяц, и эта цена остаётся за тобой, пока ты внутри.',
+    'мест по такой цене 30.',
+    'сразу после брони открываются все залёты твоей ниши, а не 3 в неделю, и уникализатор без лимитов.',
+    'оптимизатор откроется до старта.',
+  ];
+  if (p.variant === 'potok') lines.push('поток у тебя уже есть, так что к 19 января можно прийти с первыми просмотрами, а не с нуля.');
+  return lines.join('\n\n');
 }
 
 function keyboard(tg, test = false) {
@@ -148,8 +138,31 @@ async function markSent(p, messageId) {
   }
 }
 
+// Добавка тем, кто в листе ожидания и покупал (они получают цепочку, это письмо только про зачёт).
+const ADDON = [315152719, 682562772, 826748516]; // @dn_kuz, @smexvdvoichnom (т1 6 550), @glaza_zakroi (т2 7 500)
+const ADDON_TEXT = 'и ещё: ты уже платил за «новый уровень», поэтому для тебя первый месяц 5 000 ₽ вместо 10 000.\n\nбронь та же, 2 000 ₽, остальное в январе.';
+
+async function sendAddon() {
+  const c = await db();
+  let todo;
+  try {
+    const { rows } = await c.query(
+      `SELECT t FROM unnest($1::bigint[]) t WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.telegram_id = t AND e.type IN ('bron360_credit', 'bron360_optout'))
+        AND NOT EXISTS (SELECT 1 FROM product_access b WHERE b.telegram_id = t AND b.product_slug = 'bron-360' AND b.status = 'active')`, [ADDON]);
+    todo = rows.map((r) => Number(r.t));
+  } finally { await c.end(); }
+  for (const id of todo) {
+    const kb = { inline_keyboard: [[{ text: 'забронировать за 2 000 ₽', web_app: { url: `${CABINET}/pay/bron360?u=${id}&src=waitlist-credit` } }]] };
+    const r = await send(id, ADDON_TEXT, kb);
+    console.log(id, r.ok ? 'sent' : r.description);
+    if (r.ok) await markSent({ id, credit: CAP, paid: null, guessed: false, variant: 'waitlist' }, r.result?.message_id ?? null);
+    await sleep(1100);
+  }
+}
+
 async function main() {
   if (!process.env.BOT_TOKEN) throw new Error('BOT_TOKEN missing in .env.local');
+  if (has('addon')) { await sendAddon(); return; }
 
   if (has('test')) {
     const samples = [
