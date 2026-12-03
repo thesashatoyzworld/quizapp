@@ -25,7 +25,7 @@ const CAP = 5000;
 const MONTH = 10000;
 const BRON = 2000;
 const CABINET = 'https://world.thesashatoyz.com';
-const ROADMAP_URL = 'https://thesashatoyz.com/360/roadmap';
+const OFFER_URL = 'https://thesashatoyz.com/360?from=buyers';
 const DEFAULT_PAID = { 'potok-sprosa': 1490, 'uroven-t1': 3450, 'uroven-t2': 7500 };
 
 const rub = (n) => n.toLocaleString('ru-RU').replace(/ /g, ' ');
@@ -71,7 +71,7 @@ function keyboard(tg, test = false) {
   return {
     inline_keyboard: [
       [{ text: 'забронировать за 2 000 ₽', web_app: { url: pay } }],
-      [{ text: 'что будет внутри', web_app: { url: ROADMAP_URL } }],
+      [{ text: 'что будет внутри', web_app: { url: OFFER_URL } }],
       [{ text: 'не актуально, не присылай', callback_data: 'bron360_off' }],
     ],
   };
