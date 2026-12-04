@@ -129,6 +129,31 @@ export async function sendBotMessage(
   }
 }
 
+/** Фото по ссылке с подписью (до 1024 символов) и кнопками. Ответ как у sendBotMessage. */
+export async function sendBotPhoto(
+  chatId: number,
+  photoUrl: string,
+  caption: string,
+  replyMarkup?: object,
+): Promise<{ ok: boolean; blocked?: boolean; messageId?: number }> {
+  if (!BOT_TOKEN) return { ok: false };
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendPhoto`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, photo: photoUrl, caption, ...(replyMarkup ? { reply_markup: replyMarkup } : {}) }),
+    });
+    const data = await res.json();
+    if (data.ok === false && data.error_code === 403) return { ok: false, blocked: true };
+    // Телеграм не смог скачать картинку: шлём текстом, чтобы шаг не потерялся.
+    if (data.ok !== true) return sendBotMessage(chatId, caption, replyMarkup, null);
+    return { ok: true, messageId: data.result?.message_id };
+  } catch (error) {
+    console.error(`sendBotPhoto failed for ${chatId}:`, error);
+    return { ok: false };
+  }
+}
+
 /** Путь к файлу в Telegram. Лимит Bot API на скачивание — 20 МБ. */
 export async function getTelegramFilePath(fileId: string): Promise<string> {
   if (!BOT_TOKEN) throw new Error('BOT_TOKEN is not set');
