@@ -1,9 +1,9 @@
 // «Библиотека»: pure view types, filters and Danya's redacted view. No Prisma:
 // imported by the client component too.
 
-export type LibBase = 'position' | 'story' | 'problem';
-export const LIB_BASES: LibBase[] = ['position', 'story', 'problem'];
-export const LIB_BASE_LABEL: Record<LibBase, string> = { position: 'Позиции', story: 'Истории и пруфы', problem: 'Проблемы' };
+export type LibBase = 'position' | 'story' | 'problem' | 'tool';
+export const LIB_BASES: LibBase[] = ['position', 'story', 'problem', 'tool'];
+export const LIB_BASE_LABEL: Record<LibBase, string> = { position: 'Позиции', story: 'Истории и пруфы', problem: 'Проблемы', tool: 'Инструменты' };
 
 export const FLAG_LABEL: Record<string, string> = {
   core: 'ядро', top: 'топ', consent: 'нужно согласие', reference: 'справка', used: 'использовано',
@@ -47,9 +47,16 @@ export interface LibFilter {
   overlap?: boolean;
 }
 
+/** Query words, each cut to a crude stem so «вопросов» finds «вопросы»: every word must be there. */
+function queryWords(q: string | undefined): string[] {
+  return (q ?? '').toLowerCase().replace(/ё/g, 'е').split(/[^\p{L}\p{N}$₽%]+/u).filter(Boolean).map((w) => (w.length > 5 ? w.slice(0, w.length > 7 ? 6 : 5) : w));
+}
+
 export function filterLibrary(entries: LibraryEntry[], f: LibFilter): LibraryEntry[] {
-  const q = f.q?.trim().toLowerCase();
-  return entries.filter((e) =>
+  const q = f.q?.trim().toLowerCase().replace(/ё/g, 'е');
+  const words = queryWords(q);
+  const low = (t: string) => t.toLowerCase().replace(/ё/g, 'е');
+  const hits = entries.filter((e) =>
     (!f.base || e.base === f.base) &&
     (!f.grade || e.grade === f.grade) &&
     (!f.group || e.group === f.group) &&
@@ -57,8 +64,12 @@ export function filterLibrary(entries: LibraryEntry[], f: LibFilter): LibraryEnt
     (!f.unused || e.flags.includes('unused')) &&
     (!f.source || e.flags.includes(f.source)) &&
     (!f.overlap || e.flags.includes('overlap')) &&
-    (!q || [e.code, e.title, e.quote ?? '', e.body, e.group].some((t) => t.toLowerCase().includes(q))),
+    (!q || ((hay) => hay.includes(q) || words.every((w) => hay.includes(w)))(low([e.code, e.title, e.quote ?? '', e.body, e.group].join('\n')))),
   );
+  if (!q) return hits;
+  // Title hits first: the whole query, then all its words. Stable within each tier.
+  const tier = (e: LibraryEntry) => { const t = low(e.title); return t.includes(q) ? 0 : words.every((w) => t.includes(w)) ? 1 : 2; };
+  return hits.map((e, i) => [tier(e), i, e] as const).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
 }
 
 // ─── Danya's view ───
