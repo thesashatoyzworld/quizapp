@@ -61,6 +61,6 @@ for (const e of entries) {
 console.log('импорт библиотеки:');
 console.table(report);
 if (keptEdited.length) console.log('в источнике изменились, но правлены в Студии, не трогал:', keptEdited.join(', '));
-const gone = [...existing.keys()].filter((id) => !id.includes(':new-'));
+const gone = [...existing.keys()].filter((id) => !id.includes(':new-') && (!process.env.LIB_ONLY || id.startsWith(`${process.env.LIB_ONLY}:`)));
 if (gone.length) console.log('есть в Студии, нет в источнике (оставлены):', gone.join(', '));
 await db.end();
