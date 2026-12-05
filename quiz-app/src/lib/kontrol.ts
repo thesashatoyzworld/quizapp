@@ -287,7 +287,7 @@ export async function getWatchlist(now = new Date()): Promise<WatchReport> {
  * вопрос клиента с оплатой в декабре не было бы видно нигде.
  * Условия «в базе» те же, что в lib/clients-base.ts.
  */
-async function waitingClients(): Promise<WaitingClient[]> {
+export async function waitingClients(): Promise<WaitingClient[]> {
   const rows = await prisma.$queryRaw<
     { chat_id: string; name: string | null; username: string | null; text: string; created_at: Date; src: string }[]
   >`

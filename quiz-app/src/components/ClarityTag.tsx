@@ -12,7 +12,7 @@ const CLARITY_ID = 'zlp1a0viwg';
 
 export default function ClarityTag() {
   const path = usePathname() || '';
-  const admin = path.startsWith('/admin');
+  const admin = path.startsWith('/admin') || path.startsWith('/svodka');
   // Moving from the cabinet into /admin without a reload: stop recording, resume on the way out.
   useEffect(() => {
     const c = (window as unknown as { clarity?: unknown }).clarity;
