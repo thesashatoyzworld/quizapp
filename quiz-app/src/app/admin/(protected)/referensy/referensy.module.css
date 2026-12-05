@@ -1,0 +1,294 @@
+/* Отбор референсов. Тема админки: тёмный фон, циановый акцент. */
+
+.wrap {
+  max-width: 1280px;
+  margin: 0 auto;
+}
+
+.head {
+  margin-bottom: 8px;
+}
+
+.select {
+  background: var(--bg-secondary);
+  color: var(--text-primary, #e8eef5);
+  border: 1px solid rgba(0, 240, 255, 0.3);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 0.85rem;
+  margin-bottom: 10px;
+  max-width: 100%;
+}
+
+.title {
+  font-size: 1.5rem;
+  margin: 0 0 6px;
+}
+
+.intro {
+  opacity: 0.75;
+  margin: 0 0 8px;
+  line-height: 1.5;
+  max-width: 760px;
+}
+
+.counter {
+  font-size: 0.9rem;
+  opacity: 0.85;
+  margin: 0 0 10px;
+}
+
+.upTxt {
+  color: #3ee08f;
+}
+
+.downTxt {
+  color: #ff6b6b;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.chip,
+.chipOn {
+  font: inherit;
+  font-size: 0.8rem;
+  border-radius: 999px;
+  padding: 6px 12px;
+  cursor: pointer;
+  border: 1px solid rgba(0, 240, 255, 0.3);
+  background: transparent;
+  color: var(--text-primary, #e8eef5);
+}
+
+.chipOn {
+  background: rgba(0, 240, 255, 0.18);
+  color: var(--neon-cyan);
+}
+
+.nav {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 8px 0;
+  background: var(--bg-primary, #0a0e14);
+  scrollbar-width: none;
+}
+
+.navLink,
+.navDone {
+  flex: none;
+  font-size: 0.78rem;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: var(--text-primary, #e8eef5);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.navLink small,
+.navDone small {
+  opacity: 0.6;
+}
+
+.navDone {
+  border-color: rgba(62, 224, 143, 0.5);
+  color: #3ee08f;
+}
+
+.error {
+  color: #ff6b6b;
+  font-size: 0.85rem;
+}
+
+.group {
+  margin-top: 28px;
+  scroll-margin-top: 56px;
+}
+
+.gTitle {
+  font-size: 1.15rem;
+  margin: 0 0 4px;
+}
+
+.gDescr {
+  margin: 0 0 2px;
+  opacity: 0.8;
+  font-size: 0.9rem;
+}
+
+.gEx {
+  margin: 0 0 10px;
+  opacity: 0.6;
+  font-size: 0.85rem;
+  font-style: italic;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 520px) {
+  .grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+}
+
+.card,
+.cardUp,
+.cardDown {
+  margin: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-secondary);
+  border: 2px solid transparent;
+  display: flex;
+  flex-direction: column;
+}
+
+.cardUp {
+  border-color: #3ee08f;
+}
+
+.cardDown {
+  opacity: 0.35;
+}
+
+.imgBtn {
+  padding: 0;
+  border: 0;
+  background: #111;
+  cursor: zoom-in;
+  aspect-ratio: 4 / 5;
+  display: block;
+}
+
+.imgBtn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.votes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.up,
+.upOn,
+.down,
+.downOn {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 10px 0;
+  border: 0;
+  cursor: pointer;
+  background: transparent;
+  color: var(--text-primary, #e8eef5);
+}
+
+.up:hover,
+.upOn {
+  background: rgba(62, 224, 143, 0.2);
+  color: #3ee08f;
+}
+
+.down:hover,
+.downOn {
+  background: rgba(255, 107, 107, 0.18);
+  color: #ff6b6b;
+}
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.lbInner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.lbInner img {
+  max-width: min(92vw, 720px);
+  max-height: 74vh;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.lbBar {
+  display: grid;
+  grid-template-columns: 56px 1fr 1fr 56px;
+  gap: 6px;
+  width: min(92vw, 480px);
+}
+
+.lbBar .up,
+.lbBar .upOn,
+.lbBar .down,
+.lbBar .downOn {
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  padding: 12px 0;
+  font-size: 1rem;
+}
+
+.lbNav {
+  font: inherit;
+  font-size: 1.2rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: transparent;
+  color: var(--text-primary, #e8eef5);
+  cursor: pointer;
+}
+
+.lbNav:disabled {
+  opacity: 0.25;
+}
+
+.lbMeta {
+  font-size: 0.8rem;
+  opacity: 0.7;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.lbMeta a {
+  color: var(--neon-cyan);
+}
+
+.lbClose {
+  font: inherit;
+  font-size: 0.8rem;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: inherit;
+  border-radius: 8px;
+  padding: 4px 10px;
+  cursor: pointer;
+  margin-left: 8px;
+}
