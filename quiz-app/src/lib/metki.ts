@@ -39,7 +39,7 @@ WITH clicks AS (
          COALESCE((e.metadata->>'delivered')::boolean, false) AS delivered,
          COALESCE(e.metadata ? 'delivered', false) AS tracked
   FROM events e
-  WHERE e.type = 'bot_start' AND e.utm_source ~ '^(potok|kazino|uroven|uniq)_'
+  WHERE e.type = 'bot_start' AND e.utm_source ~ '^(potok|kazino|uroven|uniq|r360)_'
     AND e.telegram_id IS NOT NULL AND e.telegram_id <> ${SASHA_TG}
     AND e.created_at > now() - interval '120 days'
   UNION ALL

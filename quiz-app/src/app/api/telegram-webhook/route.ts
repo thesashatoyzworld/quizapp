@@ -56,8 +56,8 @@ import { claimProposal, runClaimedProposal, retryKeyboard } from '@/lib/roadmap/
 import { scheduleRoadmapBuild } from '@/lib/qstash';
 import { INTAKE_TEXTS } from '@/content/intake-tarif3';
 import { trackContent } from '@/content/intake-tracks';
-import { BRON_CB_OFF, optOut, chainOnJoin, sendChainStep, seatOf, hasBron, bronStat, payUrl, runBronCron } from '@/lib/bron360';
-import { CHAIN, OPT_OUT_REPLY, ALREADY_TEXT, FULL_TEXT } from '@/content/bron360';
+import { BRON_CB_OFF, optOut, chainOnJoin, sendChainStep, sendColdStep, reelStart, seatOf, hasBron, bronStat, payUrl, runBronCron } from '@/lib/bron360';
+import { CHAIN, COLD_CHAIN, OPT_OUT_REPLY, ALREADY_TEXT, FULL_TEXT } from '@/content/bron360';
 
 // Держим функцию открытой дольше дефолтных 10с: kazino-флоу ждёт ~7с между
 // сообщением про канал и статьёй. 60с нужны анкете: расшифровка голосового
@@ -915,12 +915,15 @@ export async function POST(request: NextRequest) {
       if (cmd === '/bron360_test') {
         for (let i = 0; i < CHAIN.length; i++) await sendChainStep(chatId, i, { log: false, test: true });
         await sendBotMessage(chatId, 'это вся цепочка брони, как её увидит лист ожидания. кнопка оплаты у тебя на 10 ₽: после оплаты придёт место, интервью и уникализатор.', undefined, null);
+      } else if (cmd === '/bron360_cold') {
+        for (let i = 0; i < COLD_CHAIN.length; i++) await sendColdStep(chatId, i, { log: false, test: true });
+        await sendBotMessage(chatId, 'это холодная цепочка для пришедших с рилса 360, по одному сообщению в день. кнопка оплаты у тебя на 10 ₽.', undefined, null);
       } else if (cmd === '/bron360_stat') {
         await sendBotMessage(chatId, await bronStat(), undefined, null);
       } else if (cmd === '/bron360_run') {
         await sendBotMessage(chatId, JSON.stringify(await runBronCron()), undefined, null);
       } else {
-        await sendBotMessage(chatId, 'команды: /bron360_test, /bron360_stat, /bron360_run', undefined, null);
+        await sendBotMessage(chatId, 'команды: /bron360_test, /bron360_cold, /bron360_stat, /bron360_run', undefined, null);
       }
       return NextResponse.json({ ok: true });
     }
@@ -1293,6 +1296,28 @@ export async function POST(request: NextRequest) {
           await sendMessage(chatId, `что-то пошло не так с активацией. напиши сюда — открою доступ вручную.`);
         }
 
+        return NextResponse.json({ ok: true });
+      }
+
+      // Рилс 360 «мировой тренд»: слово «360» → директ ChatPlace → /start r360_<метка>.
+      // Экран с залётами и бронью, дальше холодная цепочка с кейсами (lib/bron360).
+      if (startParam === 'r360' || startParam.startsWith('r360_')) {
+        const tg = update.message.from?.id || chatId;
+        await prisma.user.upsert({
+          where: { telegramId: BigInt(tg) },
+          create: { telegramId: BigInt(tg), username: username || null, firstName: update.message.from?.first_name || null },
+          update: {},
+        });
+        const src = startParam.slice('r360'.length).replace(/^_/, '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32) || 'direct';
+        await reelStart(tg, src);
+        await trackEvent({
+          event_type: 'bot_start',
+          user_id: tg,
+          username: username || undefined,
+          first_name: fullName || undefined,
+          utm_source: startParam.startsWith('r360_') ? startParam : 'r360_direct',
+          metadata: { product: 'bron360', src, startParam, delivered: true },
+        });
         return NextResponse.json({ ok: true });
       }
 
