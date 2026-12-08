@@ -49,7 +49,7 @@ const CAROUSEL_FLOW = [
 ].join('\n');
 
 /** Server-level instructions: clients inject them, so Danya's AI gets the flow without a local skill. */
-const INSTRUCTIONS = 'Студия Саши: контент Instagram. Когда просят карусель, поинт или заход: сначала вызови get_carousel_guide целиком и иди строго по нему; поинты бери через podbor_points; связку поинт + заход фиксируй use_point; готовый текст отдай Саше комментарием через add_comment. Что залетает у других авторов (темы с весом по повторяемости на каруселях, рилсах, YouTube и Shorts): podbor_temy, get_tema; тему, взятую в карусель, фиксируй use_tema. Код самого банка доноров живёт в GitHub thesashatoyzworld/bank-donorov (инструкция CLAUDE.md там). Как пользоваться Студией в целом: get_onboarding.';
+const INSTRUCTIONS = 'Студия Саши: контент Instagram. Когда просят карусель, поинт или заход: сначала вызови get_carousel_guide целиком и иди строго по нему; поинты бери через podbor_points; готовые инструменты Саши (списки вопросов, схемы, шаблоны, скрипты из воркшопов и курса) ищи через search_library с base tool, а не по памяти; связку поинт + заход фиксируй use_point; готовый текст отдай Саше комментарием через add_comment. Что залетает у других авторов (темы с весом по повторяемости на каруселях, рилсах, YouTube и Shorts): podbor_temy, get_tema; тему, взятую в карусель, фиксируй use_tema. Код самого банка доноров живёт в GitHub thesashatoyzworld/bank-donorov (инструкция CLAUDE.md там). Как пользоваться Студией в целом: get_onboarding.';
 
 function buildServer(actor: Actor) {
   const server = new McpServer({ name: 'studio', version: '1.0.0' }, { instructions: INSTRUCTIONS });
@@ -140,7 +140,7 @@ function buildServer(actor: Actor) {
   const base = z.enum(LIB_BASES as [LibBase, ...LibBase[]]);
 
   server.registerTool('search_library', {
-    description: 'Поиск по библиотеке Саши: position (позиции с оценкой A/B/C), story (истории и пруфы: «найди пруфы про …»), problem (проблемы аудитории по портретам: «какие проблемы у тех, кто боится выложить», group = портрет). Возвращает коротко: id, код, название, оценка, группа, цитата. Полностью: get_library_entry.',
+    description: 'Поиск по библиотеке Саши: position (позиции с оценкой A/B/C), story (истории и пруфы: «найди пруфы про …»), problem (проблемы аудитории по портретам: «какие проблемы у тех, кто боится выложить», group = портрет), tool (инструменты из воркшопов, курса и «Формулы»: списки вопросов, чек-листы, схемы, шаблоны текстов, скрипты диалогов, «кому писать»; «где список вопросов, чтобы достать контент из себя» → base tool, query «вопросы контент»). query ищет по всем словам сразу, падежи не важны. Возвращает коротко: id, код, название, оценка, группа, цитата. Полностью: get_library_entry.',
     inputSchema: {
       base: base.optional(), query: z.string().optional(), grade: z.enum(['A', 'B', 'C']).optional(),
       group: z.string().optional(), limit: z.number().int().min(1).max(100).optional(),

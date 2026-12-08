@@ -4,10 +4,12 @@
 //   position: BAZA-POZICIY.md (build_baza.py output), 114 graded positions + reference sections
 //   story:    «База историй и пруфов.md» (Vault), numbered entries + warning sections
 //   problem:  problems.json (comments), problems-voice.json (anketas/chats/calls), mapping.json
+//   tool:     muzey/instrumenty.json (gsd-brand scripts/muzey/instrumenty.py): question lists, schemes,
+//             templates, scripts from workshops, the course and the Formula
 
 import { createHash } from 'crypto';
 
-export type Base = 'position' | 'story' | 'problem';
+export type Base = 'position' | 'story' | 'problem' | 'tool';
 
 export interface Quote {
   who?: string | null; // speaker; for leads/clients this is personal and hidden from Danya
@@ -251,4 +253,42 @@ export function parseProblems(
   (voice.objections ?? []).forEach((p, i) => voiceEntry(`OBJ.${i}`, 'Возражения на покупке', p));
   (voice.outside_portraits ?? []).forEach((p, i) => voiceEntry(`OUT.${i}`, 'Вне портретов', p));
   return out;
+}
+
+
+// ─── tools ───
+
+const TOOL_TEMA: Record<string, string> = {
+  kontent: 'Контент', prodazhi: 'Продажи', offer: 'Оффер', voronka: 'Воронка', sostoyanie: 'Состояние', komanda: 'Команда',
+};
+const TOOL_VID: Record<string, string> = {
+  voprosy: 'вопросы', cheklist: 'чек-лист', skhema: 'схема', shablon: 'шаблон', skript: 'скрипт', spisok: 'список',
+  tablica: 'таблица', uprazhnenie: 'упражнение',
+};
+
+/** instrumenty.json → entries. Search hits title, body and group, so the search words go into the body. */
+export function parseTools(raw: unknown): ParsedEntry[] {
+  const list = (Array.isArray(raw) ? raw : []) as Record<string, unknown>[];
+  return list
+    .filter((t) => t && t.code && t.nazvanie && t.telo)
+    .map((t, i) => {
+      const s = (k: string) => (t[k] == null ? '' : String(t[k]).trim());
+      const keys = Array.isArray(t.klyuchi) ? t.klyuchi.map(String).filter(Boolean) : [];
+      const vid = TOOL_VID[s('vid')] ?? s('vid');
+      const body = [
+        s('zachem') && `**Зачем:** ${s('zachem')}`,
+        s('kogda') && `**Когда брать:** ${s('kogda')}`,
+        s('telo'),
+        keys.length ? `*Ищут как:* ${keys.join(', ')}` : '',
+      ].filter(Boolean).join('\n\n');
+      const consent = needsConsent(body);
+      return {
+        base: 'tool' as const, code: s('code'), title: s('nazvanie'), grade: null,
+        group: TOOL_TEMA[s('tema')] ?? (s('tema') || 'Разное'), body,
+        quote: [vid, s('zachem')].filter(Boolean).join(': ') || null,
+        source: s('istochnik') || null, warnings: s('preduprezhdenie') || null,
+        flags: consent ? ['consent'] : [], usedIn: null, visibility: consent ? ('sasha' as const) : ('all' as const),
+        sort: i + 1, extra: { vid: s('vid'), klyuchi: keys, src: s('src'), doslovno: t.doslovno ?? null },
+      };
+    });
 }

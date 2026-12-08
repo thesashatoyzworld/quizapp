@@ -1,4 +1,4 @@
-// Imports Sasha's three content bases into «Библиотека» (studio_library).
+// Imports Sasha's content bases (positions, stories, problems, tools) into «Библиотека» (studio_library).
 //
 //   node --import tsx scripts/studio-import-library.mjs
 //
@@ -10,10 +10,11 @@ import { config } from 'dotenv';
 config({ path: '.env.local' });
 import fs from 'node:fs';
 import pg from 'pg';
-import { entryHash, parsePositions, parseProblems, parseStories } from '../src/lib/studio/library-parse.ts';
+import { entryHash, parsePositions, parseProblems, parseStories, parseTools } from '../src/lib/studio/library-parse.ts';
 
 const HYP = process.env.LIB_HYP || '/Users/sashatoyz/Documents/ClaudeCode/Projects/GSD-BRAND/clients/sasha/audience-hypothesis';
 const STORIES = process.env.LIB_STORIES || '/Users/sashatoyz/Documents/Vault/Работа/Карусели/База историй и пруфов.md';
+const TOOLS = process.env.LIB_TOOLS || '/Users/sashatoyz/Documents/ClaudeCode/Projects/GSD-BRAND/clients/sasha/muzey/instrumenty.json';
 const read = (p) => fs.readFileSync(p, 'utf8');
 const json = (f) => JSON.parse(read(`${HYP}/problems/${f}`));
 
@@ -21,7 +22,9 @@ const entries = [
   ...parsePositions(read(`${HYP}/ugly/BAZA-POZICIY.md`)),
   ...parseStories(read(STORIES)),
   ...parseProblems(json('problems.json'), json('problems-voice.json'), json('mapping.json')),
+  ...(fs.existsSync(TOOLS) ? parseTools(JSON.parse(read(TOOLS))) : []),
 ];
+if (process.env.LIB_ONLY) entries.splice(0, entries.length, ...entries.filter((e) => e.base === process.env.LIB_ONLY));
 
 const db = new pg.Client({ connectionString: process.env.DIRECT_URL || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
 await db.connect();
@@ -58,6 +61,6 @@ for (const e of entries) {
 console.log('импорт библиотеки:');
 console.table(report);
 if (keptEdited.length) console.log('в источнике изменились, но правлены в Студии, не трогал:', keptEdited.join(', '));
-const gone = [...existing.keys()].filter((id) => !id.includes(':new-'));
+const gone = [...existing.keys()].filter((id) => !id.includes(':new-') && (!process.env.LIB_ONLY || id.startsWith(`${process.env.LIB_ONLY}:`)));
 if (gone.length) console.log('есть в Студии, нет в источнике (оставлены):', gone.join(', '));
 await db.end();
