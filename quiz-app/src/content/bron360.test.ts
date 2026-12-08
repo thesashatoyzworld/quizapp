@@ -10,11 +10,17 @@ test('seats line is honest: nothing at 0, soft at 1-4, count from 5', () => {
   assert.equal(seatsLine(31), 'осталось 0 из 30 мест по 10 000.');
 });
 
-test('chain has 6 steps, no em dash, last one starts with the seats line only when there are bookings', () => {
-  assert.equal(CHAIN.length, 6);
+test('chain has 7 steps, no em dash, last one starts with the seats line only when there are bookings', () => {
+  assert.equal(CHAIN.length, 7);
   for (const s of CHAIN) assert.ok(!s.text(7).includes('\u2014'), s.key);
-  assert.ok(CHAIN[5].text(0).startsWith('цена 10 000'));
-  assert.ok(CHAIN[5].text(6).startsWith('осталось 24 из 30'));
+  assert.ok(CHAIN[6].text(0).startsWith('цена 10 000'));
+  assert.ok(CHAIN[6].text(6).startsWith('осталось 24 из 30'));
+});
+
+test('first message has no booking button (Sasha 08.12), the seats message has one', () => {
+  assert.equal(CHAIN[0].key, 'open');
+  assert.equal(CHAIN[0].book, undefined);
+  assert.ok(CHAIN[6].book);
 });
 
 test('booking unlocks the uniqualizer like tier 2', () => {

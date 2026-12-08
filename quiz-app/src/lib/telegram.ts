@@ -154,6 +154,30 @@ export async function sendBotPhoto(
   }
 }
 
+/** Кружок или голосовое по file_id (записи Саши перед шагами цепочки). */
+export async function sendBotMedia(
+  chatId: number,
+  kind: 'video_note' | 'voice',
+  fileId: string,
+): Promise<{ ok: boolean; blocked?: boolean; messageId?: number }> {
+  if (!BOT_TOKEN || !fileId) return { ok: false };
+  const method = kind === 'video_note' ? 'sendVideoNote' : 'sendVoice';
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, [kind]: fileId }),
+    });
+    const data = await res.json();
+    if (data.ok === false && data.error_code === 403) return { ok: false, blocked: true };
+    if (data.ok !== true) console.error(`sendBotMedia ${method} failed for ${chatId}:`, data.description);
+    return { ok: data.ok === true, messageId: data.result?.message_id };
+  } catch (error) {
+    console.error(`sendBotMedia failed for ${chatId}:`, error);
+    return { ok: false };
+  }
+}
+
 /** Путь к файлу в Telegram. Лимит Bot API на скачивание — 20 МБ. */
 export async function getTelegramFilePath(fileId: string): Promise<string> {
   if (!BOT_TOKEN) throw new Error('BOT_TOKEN is not set');

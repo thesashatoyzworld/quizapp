@@ -9,7 +9,7 @@
 //   крон     — /api/cron-bron360 раз в день: следующий шаг цепочки, уникализатор через сутки, оптимизатор на 7-й день.
 
 import { prisma } from '@/lib/prisma';
-import { sendBotMessage, sendBotPhoto, notifyAdmin } from '@/lib/telegram';
+import { sendBotMessage, sendBotPhoto, sendBotMedia, notifyAdmin } from '@/lib/telegram';
 import { CATALOG } from '@/lib/catalog';
 import { grantAccess } from '@/lib/access';
 import { UNIQ_ADMINS } from '@/lib/uniq/access';
@@ -17,7 +17,7 @@ import {
   CHAIN, OPT_OUT_BUTTON, ROADMAP_URL, paidText, paidTextNoIntake, START_BUTTON, POTOK_BUTTON, ZALETY_BUTTON,
   INTAKE_INVITE_TEXT, INTAKE_REMIND_TEXT,
   UNIQ_OPEN_TEXT, UNIQ_BUTTON, OPT_OPEN_TEXT, OPT_BUTTON, BRON_SEATS,
-  COLD_CHAIN, REEL_TEXT, REEL_ZALETY_BUTTON, REEL_BOOK_BUTTON, ALREADY_TEXT, FULL_TEXT,
+  COLD_CHAIN, CHAIN_MEDIA, REEL_TEXT, REEL_ZALETY_BUTTON, REEL_BOOK_BUTTON, ALREADY_TEXT, FULL_TEXT,
   type ChainStep,
 } from '@/content/bron360';
 
@@ -127,16 +127,26 @@ export async function bronOptOpen(tg: number): Promise<boolean> {
 function chainKeyboard(tg: number, step: number, test = false, s: ChainStep = CHAIN[step], src = `m${step + 1}`) {
   const rows: object[][] = [];
   if (s.roadmap) rows.push([{ text: 'смотреть роадмап', web_app: { url: ROADMAP_URL } }]);
-  rows.push([{ text: s.book, web_app: { url: payUrl(tg, src, test) } }]);
+  if (s.book) rows.push([{ text: s.book, web_app: { url: payUrl(tg, src, test) } }]);
   rows.push([{ text: OPT_OUT_BUTTON, callback_data: BRON_CB_OFF }]);
   return { inline_keyboard: rows };
+}
+
+/** Запись Саши перед шагом, если для шага задан file_id. Не дошла (кроме блока) = шаг уходит текстом. */
+async function sendStepMedia(tg: number, key: string): Promise<{ blocked?: boolean }> {
+  const m = CHAIN_MEDIA[key];
+  const fileId = m ? (process.env[m.env] || '').trim() : '';
+  if (!m || !fileId) return {};
+  const r = await sendBotMedia(tg, m.kind, fileId);
+  return { blocked: r.blocked };
 }
 
 /** Отправить шаг цепочки. log=false для теста Саши: в прогресс не пишем. */
 export async function sendChainStep(tg: number, step: number, opts: { log?: boolean; test?: boolean; taken?: number } = {}) {
   const { log = true, test = false } = opts;
   const taken = opts.taken ?? (step === CHAIN.length - 1 ? await seatsTaken() : 0);
-  const res = await sendBotMessage(tg, CHAIN[step].text(taken), chainKeyboard(tg, step, test), null);
+  const media = await sendStepMedia(tg, CHAIN[step].key);
+  const res = media.blocked ? { ok: false, blocked: true as const, messageId: undefined } : await sendBotMessage(tg, CHAIN[step].text(taken), chainKeyboard(tg, step, test), null);
   if (log) {
     if (res.ok) {
       await prisma.event.create({ data: { type: EV.chain, source: 'bron360', telegramId: BigInt(tg), metadata: { step, key: CHAIN[step].key, messageId: res.messageId ?? null } } });
@@ -211,7 +221,8 @@ export async function sendColdStep(tg: number, step: number, opts: { log?: boole
   const s = COLD_CHAIN[step];
   const taken = opts.taken ?? (s.key === 'mesta' ? await seatsTaken() : 0);
   const kb = chainKeyboard(tg, step, test, s, `r${step + 1}`);
-  const res = s.photo
+  const media = await sendStepMedia(tg, s.key);
+  const res = media.blocked ? { ok: false, blocked: true as const, messageId: undefined } : s.photo
     ? await sendBotPhoto(tg, `${CABINET}${s.photo}`, s.text(taken), kb)
     : await sendBotMessage(tg, s.text(taken), kb, null);
   if (log) {

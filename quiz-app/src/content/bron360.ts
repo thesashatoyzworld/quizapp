@@ -17,16 +17,17 @@ export function seatsLine(taken: number): string {
 export interface ChainStep {
   key: string;
   text: (taken: number) => string;
-  /** подпись кнопки оплаты */
-  book: string;
+  /** подпись кнопки оплаты; нет = шаг без кнопки брони */
+  book?: string;
   roadmap?: boolean;
 }
 
 /** Цепочка: одно сообщение в день, начиная со дня старта (или с «Старт» для записавшихся позже). */
 export const CHAIN: ChainStep[] = [
   {
+    // 08.12 Саша: кнопку брони из первого сообщения убрали. Перед ним кружок Саши
+    // («ничего решать прямо сейчас не надо»), кнопка с ним спорила бы.
     key: 'open',
-    book: 'забронировать за 2 000 ₽',
     text: () => `привет, это Саша
 
 ты в листе ожидания «Личного бренда на 360», поэтому пишу тебе первым.
@@ -111,6 +112,14 @@ export const CHAIN: ChainStep[] = [
     ].filter(Boolean).join('\n\n'),
   },
 ];
+
+/** 08.12 Саша: живые записи перед шагами цепочки, чтобы писал не «бот-цыган», а Саша.
+ *  file_id из Телеграма в env: пусто = шаг уходит без записи, как раньше.
+ *  open: кружок «что будет дальше, решать сейчас не надо»; mesta: голосовое «зачем я это делаю». */
+export const CHAIN_MEDIA: Record<string, { kind: 'video_note' | 'voice'; env: string }> = {
+  open: { kind: 'video_note', env: 'BRON360_OPEN_CIRCLE' },
+  mesta: { kind: 'voice', env: 'BRON360_MESTA_VOICE' },
+};
 
 export const OPT_OUT_BUTTON = 'не актуально, не присылай';
 export const OPT_OUT_REPLY = 'ок, убрал. если передумаешь, всё тут: thesashatoyz.com/360';
