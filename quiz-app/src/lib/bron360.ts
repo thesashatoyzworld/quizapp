@@ -135,7 +135,7 @@ function chainKeyboard(tg: number, step: number, test = false, s: ChainStep = CH
 /** Запись Саши перед шагом, если для шага задан file_id. Не дошла (кроме блока) = шаг уходит текстом. */
 async function sendStepMedia(tg: number, key: string): Promise<{ blocked?: boolean }> {
   const m = CHAIN_MEDIA[key];
-  const fileId = m ? (process.env[m.env] || '').trim() : '';
+  const fileId = m ? ((process.env[m.env] || '').trim() || m.fileId || '') : '';
   if (!m || !fileId) return {};
   const r = await sendBotMedia(tg, m.kind, fileId);
   return { blocked: r.blocked };

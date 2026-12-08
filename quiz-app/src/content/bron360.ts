@@ -167,10 +167,11 @@ export const CHAIN: ChainStep[] = [
 ];
 
 /** 08.12 Саша: живые записи перед шагами цепочки, чтобы писал не «бот-цыган», а Саша.
- *  file_id из Телеграма в env: пусто = шаг уходит без записи, как раньше.
+ *  file_id из env, иначе зашитый ниже (файлы бота @testtoyzbot); нет ни того ни другого = шаг без записи.
  *  open: кружок «что будет дальше, решать сейчас не надо»; mesta: голосовое «зачем я это делаю». */
-export const CHAIN_MEDIA: Record<string, { kind: 'video_note' | 'voice'; env: string }> = {
-  open: { kind: 'video_note', env: 'BRON360_OPEN_CIRCLE' },
+export const CHAIN_MEDIA: Record<string, { kind: 'video_note' | 'voice'; env: string; fileId?: string }> = {
+  // кружок 08.12, 49 с: «ничего решать прямо сейчас не надо… если будут вопросы, пиши в бота»
+  open: { kind: 'video_note', env: 'BRON360_OPEN_CIRCLE', fileId: 'DQACAgIAAxkDAAK7qmsXmeklTVtrzrSOFQPicGYYekAPAALErgACXtm4SDohNWmOOav3PQQ' },
   mesta: { kind: 'voice', env: 'BRON360_MESTA_VOICE' },
 };
 
