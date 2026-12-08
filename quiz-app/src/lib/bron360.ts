@@ -132,8 +132,6 @@ function chainKeyboard(tg: number, step: number, test = false, s: ChainStep = CH
   return { inline_keyboard: rows };
 }
 
-const CASES = { case_zhenya: CASE_ZHENYA, case_katya: CASE_KATYA, case_vasya: CASE_VASYA } as const;
-
 /** Запись Саши перед шагом, если для шага задан file_id. Не дошла (кроме блока) = шаг уходит текстом. */
 async function sendStepMedia(tg: number, key: string): Promise<{ blocked?: boolean }> {
   const m = CHAIN_MEDIA[key];
@@ -150,14 +148,11 @@ export async function sendChainStep(tg: number, step: number, opts: { log?: bool
   const s = CHAIN[step];
   const media = await sendStepMedia(tg, s.key);
   const kb = chainKeyboard(tg, step, test);
-  const kase = s.after ? CASES[s.after] : null;
-  // С кейсом кнопки уезжают под кейс: они должны стоять под последним сообщением дня.
   const res = media.blocked
     ? { ok: false, blocked: true as const, messageId: undefined }
-    : await sendBotMessage(tg, s.text(taken), kase ? undefined : kb, null);
-  if (res.ok && kase) {
-    await (kase.photo ? sendBotPhoto(tg, `${CABINET}${kase.photo}`, kase.text(taken), kb) : sendBotMessage(tg, kase.text(taken), kb, null));
-  }
+    : s.photo
+      ? await sendBotPhoto(tg, `${CABINET}${s.photo}`, s.text(taken), kb)
+      : await sendBotMessage(tg, s.text(taken), kb, null);
   if (log) {
     if (res.ok) {
       await prisma.event.create({ data: { type: EV.chain, source: 'bron360', telegramId: BigInt(tg), metadata: { step, key: CHAIN[step].key, messageId: res.messageId ?? null } } });
@@ -183,12 +178,15 @@ export async function waitlistTelegrams(): Promise<number[]> {
 async function nextStepFor(tg: number, now: Date): Promise<number | null> {
   const sent = await prisma.event.findMany({
     where: { type: EV.chain, telegramId: BigInt(tg) },
-    select: { createdAt: true },
+    select: { createdAt: true, metadata: true },
     orderBy: { createdAt: 'desc' },
   });
-  if (sent.length >= CHAIN.length) return null;
   if (sent.length && now.getTime() - sent[0].createdAt.getTime() < STEP_GAP) return null;
-  return sent.length;
+  // По ключам, а не по счёту: 08.12 в цепочку вставили кейсы, у тех, кто уже шёл, номера шагов сдвинулись.
+  // Кто прошёл старые шаги, получит пропущенные кейсы и дальше по порядку.
+  const seen = new Set(sent.map((e) => (e.metadata as { key?: string } | null)?.key).filter(Boolean));
+  const next = CHAIN.findIndex((s) => !seen.has(s.key));
+  return next < 0 ? null : next;
 }
 
 /** Записался после старта: первое сообщение сразу после «Старт». */
