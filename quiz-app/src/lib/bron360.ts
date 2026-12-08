@@ -17,7 +17,7 @@ import {
   CHAIN, OPT_OUT_BUTTON, ROADMAP_URL, paidText, paidTextNoIntake, START_BUTTON, POTOK_BUTTON, ZALETY_BUTTON,
   INTAKE_INVITE_TEXT, INTAKE_REMIND_TEXT,
   UNIQ_OPEN_TEXT, UNIQ_BUTTON, OPT_OPEN_TEXT, OPT_BUTTON, BRON_SEATS,
-  COLD_CHAIN, CHAIN_MEDIA, REEL_TEXT, REEL_ZALETY_BUTTON, REEL_BOOK_BUTTON, ALREADY_TEXT, FULL_TEXT,
+  COLD_CHAIN, CHAIN_MEDIA, BRON_REPLY_FORWARDED, CASE_ZHENYA, CASE_KATYA, CASE_VASYA, REEL_TEXT, REEL_ZALETY_BUTTON, REEL_BOOK_BUTTON, ALREADY_TEXT, FULL_TEXT,
   type ChainStep,
 } from '@/content/bron360';
 
@@ -132,6 +132,8 @@ function chainKeyboard(tg: number, step: number, test = false, s: ChainStep = CH
   return { inline_keyboard: rows };
 }
 
+const CASES = { case_zhenya: CASE_ZHENYA, case_katya: CASE_KATYA, case_vasya: CASE_VASYA } as const;
+
 /** Запись Саши перед шагом, если для шага задан file_id. Не дошла (кроме блока) = шаг уходит текстом. */
 async function sendStepMedia(tg: number, key: string): Promise<{ blocked?: boolean }> {
   const m = CHAIN_MEDIA[key];
@@ -145,8 +147,17 @@ async function sendStepMedia(tg: number, key: string): Promise<{ blocked?: boole
 export async function sendChainStep(tg: number, step: number, opts: { log?: boolean; test?: boolean; taken?: number } = {}) {
   const { log = true, test = false } = opts;
   const taken = opts.taken ?? (step === CHAIN.length - 1 ? await seatsTaken() : 0);
-  const media = await sendStepMedia(tg, CHAIN[step].key);
-  const res = media.blocked ? { ok: false, blocked: true as const, messageId: undefined } : await sendBotMessage(tg, CHAIN[step].text(taken), chainKeyboard(tg, step, test), null);
+  const s = CHAIN[step];
+  const media = await sendStepMedia(tg, s.key);
+  const kb = chainKeyboard(tg, step, test);
+  const kase = s.after ? CASES[s.after] : null;
+  // С кейсом кнопки уезжают под кейс: они должны стоять под последним сообщением дня.
+  const res = media.blocked
+    ? { ok: false, blocked: true as const, messageId: undefined }
+    : await sendBotMessage(tg, s.text(taken), kase ? undefined : kb, null);
+  if (res.ok && kase) {
+    await (kase.photo ? sendBotPhoto(tg, `${CABINET}${kase.photo}`, kase.text(taken), kb) : sendBotMessage(tg, kase.text(taken), kb, null));
+  }
   if (log) {
     if (res.ok) {
       await prisma.event.create({ data: { type: EV.chain, source: 'bron360', telegramId: BigInt(tg), metadata: { step, key: CHAIN[step].key, messageId: res.messageId ?? null } } });
@@ -248,6 +259,36 @@ async function nextColdStepFor(tg: number, now: Date): Promise<number | null> {
 
 function daysUntilEnd(now = new Date()): number {
   return Math.max(1, Math.ceil((BRON_ACCESS_UNTIL.getTime() - now.getTime()) / DAY));
+}
+
+// ── ответы людей из цепочки ───────────────────────────────
+
+/** Человек из цепочки брони (тёплой или холодной) без брони: его сообщения боту идут Саше, а не базе знаний.
+ *  08.12 Саша в кружке: «если будут вопросы, пиши в бота, я отвечаю всем». */
+export async function inBronChain(tg: number): Promise<boolean> {
+  const ev = await prisma.event.findFirst({
+    where: { type: { in: [EV.chain, EV.cold, EV.reel] }, telegramId: BigInt(tg) },
+    select: { id: true },
+  });
+  if (!ev) return false;
+  return !(await hasBron(tg));
+}
+
+/** Переслать сообщение Саше на рабочий аккаунт и ответить человеку, что передали. */
+export async function forwardBronReply(m: { chat: { id: number }; message_id?: number; text?: string; caption?: string; from?: { id?: number; username?: string; first_name?: string; last_name?: string } }): Promise<void> {
+  const work = (process.env.ADMIN_CHAT_ID_WORK || '6013902004').trim();
+  const who = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ') || String(m.chat.id);
+  const nick = m.from?.username ? ` @${m.from.username}` : '';
+  const body = m.text || m.caption || '(голосовое, кружок или файл, ниже)';
+  await sendBotMessage(Number(work), `💬 бронь 360, пишет ${who}${nick} (id ${m.chat.id}):\n\n${body}${m.from?.username ? '' : '\n\nника нет: ответить можно только через бота'}`, undefined, null);
+  if (!m.text && m.message_id && process.env.BOT_TOKEN) {
+    await fetch(`https://api.telegram.org/bot${process.env.BOT_TOKEN}/forwardMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: work, from_chat_id: m.chat.id, message_id: m.message_id }),
+    }).catch((e) => console.error('[bron360] forward failed:', e));
+  }
+  await sendBotMessage(m.chat.id, BRON_REPLY_FORWARDED, undefined, null);
 }
 
 /** Вызывается вебхуком Продамуса один раз на оплату. */

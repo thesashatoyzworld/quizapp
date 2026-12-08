@@ -17,10 +17,9 @@ test('chain has 7 steps, no em dash, last one starts with the seats line only wh
   assert.ok(CHAIN[6].text(6).startsWith('осталось 24 из 30'));
 });
 
-test('first message has no booking button (Sasha 08.12), the seats message has one', () => {
-  assert.equal(CHAIN[0].key, 'open');
-  assert.equal(CHAIN[0].book, undefined);
-  assert.ok(CHAIN[6].book);
+test('every warm step has a booking button; cases ride along with potok, uniq, optimizator', () => {
+  for (const s of CHAIN) assert.ok(s.book, s.key);
+  assert.deepEqual(CHAIN.filter((s) => s.after).map((s) => [s.key, s.after]), [['potok', 'case_zhenya'], ['uniq', 'case_katya'], ['optimizator', 'case_vasya']]);
 });
 
 test('booking unlocks the uniqualizer like tier 2', () => {

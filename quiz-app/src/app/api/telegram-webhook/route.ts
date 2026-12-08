@@ -56,7 +56,7 @@ import { claimProposal, runClaimedProposal, retryKeyboard } from '@/lib/roadmap/
 import { scheduleRoadmapBuild } from '@/lib/qstash';
 import { INTAKE_TEXTS } from '@/content/intake-tarif3';
 import { trackContent } from '@/content/intake-tracks';
-import { BRON_CB_OFF, optOut, chainOnJoin, sendChainStep, sendColdStep, reelStart, seatOf, hasBron, bronStat, payUrl, runBronCron } from '@/lib/bron360';
+import { BRON_CB_OFF, inBronChain, forwardBronReply, optOut, chainOnJoin, sendChainStep, sendColdStep, reelStart, seatOf, hasBron, bronStat, payUrl, runBronCron } from '@/lib/bron360';
 import { CHAIN, COLD_CHAIN, OPT_OUT_REPLY, ALREADY_TEXT, FULL_TEXT } from '@/content/bron360';
 
 // Держим функцию открытой дольше дефолтных 10с: kazino-флоу ждёт ~7с между
@@ -1072,6 +1072,12 @@ export async function POST(request: NextRequest) {
       // Сообщение пишется в переписку и уходит Саше; базе знаний отдаём
       // только вопросы.
       const caught = await catchClientReply(m);
+
+      // Человек из цепочки брони 360 написал боту: это Саше (рабочий аккаунт), а не базе знаний.
+      if (!caught && (await inBronChain(tgId))) {
+        await forwardBronReply(m);
+        return NextResponse.json({ ok: true });
+      }
 
       // Анкета сообщение не забрала — значит человек просто написал вопрос.
       // Отвечаем по материалам курса. Голосовые и файлы база знаний не берёт:
