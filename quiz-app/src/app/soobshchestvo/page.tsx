@@ -542,7 +542,7 @@ function SoobshchestvoInner() {
                       {p.repliers.map((r) => <Avatar key={r.id} a={r} size={22} />)}
                     </span>
                   )}
-                  {p.commentCount > 0 && <span className="sq-last">последний {ago(p.lastActivityAt)}</span>}
+                  {p.commentCount > 0 && <span className="sq-last">{ago(p.lastActivityAt)}</span>}
                 </div>
               </article>
             );
@@ -669,9 +669,10 @@ function NotifView({ onOpen, onRead }: { onOpen: (n: Notif) => void; onRead: () 
   if (!items) return <div className="sq-state"><div className="sq-spinner" /></div>;
   if (!items.length) return <div className="sq-card sq-empty">Пока пусто. Здесь будут ответы на твои ветки и комментарии и лайки.</div>;
 
+  // Без рода: «ответил/ответила» по имени не угадать.
   const what = (n: Notif) => (n.kind === 'like'
-    ? (n.commentId ? 'лайкнул твой ответ в ветке' : 'лайкнул твою ветку')
-    : n.kind === 'reply' ? 'ответил на твой комментарий в ветке' : 'ответил в ветке');
+    ? (n.commentId ? '👍 твоему ответу в ветке' : '👍 твоей ветке')
+    : n.kind === 'reply' ? 'ответ на твой комментарий в ветке' : 'новый ответ в ветке');
 
   return (
     <div className="sq-card sq-notifs">
@@ -679,7 +680,7 @@ function NotifView({ onOpen, onRead }: { onOpen: (n: Notif) => void; onRead: () 
         <button key={n.id} type="button" className={`sq-notif ${n.read ? '' : 'new'}`} onClick={() => onOpen(n)}>
           <Avatar a={n.actor} size={36} badge={false} />
           <span className="sq-notif-main">
-            <span className="sq-notif-text"><b>{n.actor.name}</b> {what(n)} «{n.postTitle}»</span>
+            <span className="sq-notif-text"><b>{n.actor.name}</b>: {what(n)} «{n.postTitle}»</span>
             {n.excerpt && n.kind !== 'like' && <span className="sq-notif-quote">{n.excerpt}</span>}
             <span className="sq-meta-line">{n.kind === 'like' ? '👍 ' : '💬 '}{ago(n.createdAt)}</span>
           </span>
@@ -1163,11 +1164,11 @@ const CSS = `
   .sq-thumb { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--sq-line); }
   .sq-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .sq-post-foot { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--sq-line); }
-  .sq-count { font-size: 13px; font-weight: 700; color: var(--sq-text); }
+  .sq-count { font-size: 13px; font-weight: 700; color: var(--sq-text); white-space: nowrap; }
   .sq-repliers { display: inline-flex; }
   .sq-repliers .sq-ava { border: 2px solid var(--sq-surface); margin-left: -6px; }
   .sq-repliers .sq-ava:first-child { margin-left: 0; }
-  .sq-last { margin-left: auto; color: var(--sq-muted); font-size: 12px; }
+  .sq-last { margin-left: auto; color: var(--sq-muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .sq-empty { color: var(--sq-muted); font-size: 14px; line-height: 1.5; }
 
   /* ветка целиком */

@@ -573,14 +573,14 @@ export async function notifyComment(opts: {
   if (!sent.has(authorTg) && !FORUM_ADMINS.has(authorTg)) {
     sent.add(authorTg);
     jobs.push(deliver({ ...base, userTg: authorTg, kind: 'comment',
-      text: `💬 <b>${esc(commenterName)}</b> ответил в твоей ветке «${esc(post.title)}»:\n\n${quote}` }));
+      text: `💬 Новый ответ в твоей ветке «${esc(post.title)}» от <b>${esc(commenterName)}</b>:\n\n${quote}` }));
   }
   if (parentAuthorTg) {
     const p = Number(parentAuthorTg);
     if (!sent.has(p) && !FORUM_ADMINS.has(p)) {
       sent.add(p);
       jobs.push(deliver({ ...base, userTg: p, kind: 'reply',
-        text: `↩️ <b>${esc(commenterName)}</b> ответил на твой комментарий в ветке «${esc(post.title)}»:\n\n${quote}` }));
+        text: `↩️ Ответ на твой комментарий в ветке «${esc(post.title)}» от <b>${esc(commenterName)}</b>:\n\n${quote}` }));
     }
   }
   // Саше (личный и рабочий, кроме тех, кто сейчас играет ученика) — по тем же
