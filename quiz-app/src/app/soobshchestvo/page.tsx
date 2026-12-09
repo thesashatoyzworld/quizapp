@@ -944,7 +944,7 @@ const CSS = `
   .sq-levels-note { font-size: 12px; color: var(--sq-muted); margin-top: 10px; }
   .sq-board { padding: 6px 8px; }
   .sq-board-row { display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 12px; }
-  .sq-board-row + .sq-board-row { border-top: 1px solid var(--sq-line); }
+  .sq-board-row + .sq-board-row { margin-top: 2px; }
   .sq-board-me { background: var(--sq-accent-soft); }
   .sq-rank { width: 26px; text-align: center; font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 14px; color: var(--sq-muted); }
   .sq-rank-1, .sq-rank-2, .sq-rank-3 { font-size: 19px; }
