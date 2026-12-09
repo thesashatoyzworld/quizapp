@@ -120,6 +120,12 @@ function hueOf(id: string) {
   return HUES[h % HUES.length];
 }
 
+/**
+ * Лайки, уровни и рейтинг собраны, но пока выключены (Саша 09.12: «лишний
+ * функционал на данном этапе»). Включить = true.
+ */
+const GAME = false;
+
 /** Аватарки, которых нет в Телеграме: второй раз не просим. */
 const noPhoto = new Set<string>();
 
@@ -137,7 +143,7 @@ function Avatar({ a, size = 36, badge = size >= 32 }: { a: Author; size?: number
         <img className="sq-ava-img" src={`/api/cabinet/forum/avatar?id=${a.id}`} alt="" loading="lazy"
           onError={() => { noPhoto.add(a.id); setFailed(true); }} />
       )}
-      {badge && !!a.level && <span className="sq-lvl" title={`Уровень ${a.level}`}>{a.level}</span>}
+      {GAME && badge && !!a.level && <span className="sq-lvl" title={`Уровень ${a.level}`}>{a.level}</span>}
     </span>
   );
 }
@@ -152,7 +158,14 @@ function Name({ a }: { a: Author }) {
 }
 
 /** Лайк как в Skool: очко автору. Себе поставить нельзя — кнопка только счётчик. */
-function LikeButton({ kind, id, count, liked, own, onChange }: {
+function LikeButton(props: {
+  kind: 'post' | 'comment'; id: string; count: number; liked: boolean; own: boolean;
+  onChange?: (count: number, liked: boolean) => void;
+}) {
+  return GAME ? <LikeButtonInner {...props} /> : null;
+}
+
+function LikeButtonInner({ kind, id, count, liked, own, onChange }: {
   kind: 'post' | 'comment'; id: string; count: number; liked: boolean; own: boolean;
   onChange?: (count: number, liked: boolean) => void;
 }) {
@@ -455,7 +468,7 @@ function SoobshchestvoInner() {
       {phase === 'ok' && me && (
         <div className="sq-tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'feed'} className={tab === 'feed' ? 'on' : ''} onClick={() => setTab('feed')}>Ветки</button>
-          <button role="tab" aria-selected={tab === 'leaders'} className={tab === 'leaders' ? 'on' : ''} onClick={() => setTab('leaders')}>🏆 Рейтинг</button>
+          {GAME && <button role="tab" aria-selected={tab === 'leaders'} className={tab === 'leaders' ? 'on' : ''} onClick={() => setTab('leaders')}>🏆 Рейтинг</button>}
           <button role="tab" aria-selected={tab === 'notif'} className={`sq-tab-bell ${tab === 'notif' ? 'on' : ''}`} onClick={() => setTab('notif')}
             aria-label={`Уведомления${unread ? `, новых: ${unread}` : ''}`}>
             🔔{unread > 0 && <span className="sq-tab-n">{unread > 99 ? '99+' : unread}</span>}
@@ -463,7 +476,7 @@ function SoobshchestvoInner() {
         </div>
       )}
 
-      {phase === 'ok' && me && tab === 'leaders' && <LeadersView me={me} />}
+      {GAME && phase === 'ok' && me && tab === 'leaders' && <LeadersView me={me} />}
 
       {phase === 'ok' && me && tab === 'notif' && (
         <NotifView onRead={clearUnread} onOpen={(n) => {
@@ -667,7 +680,8 @@ function NotifView({ onOpen, onRead }: { onOpen: (n: Notif) => void; onRead: () 
 
   if (err) return <div className="sq-card sq-empty">Уведомления не загрузились, попробуй позже.</div>;
   if (!items) return <div className="sq-state"><div className="sq-spinner" /></div>;
-  if (!items.length) return <div className="sq-card sq-empty">Пока пусто. Здесь будут ответы на твои ветки и комментарии и лайки.</div>;
+  const list = GAME ? items : items.filter((n) => n.kind !== 'like');
+  if (!list.length) return <div className="sq-card sq-empty">Пока пусто. Здесь будут ответы на твои ветки и комментарии.</div>;
 
   // Без рода: «ответил/ответила» по имени не угадать.
   const what = (n: Notif) => (n.kind === 'like'
@@ -676,7 +690,7 @@ function NotifView({ onOpen, onRead }: { onOpen: (n: Notif) => void; onRead: () 
 
   return (
     <div className="sq-card sq-notifs">
-      {items.map((n) => (
+      {list.map((n) => (
         <button key={n.id} type="button" className={`sq-notif ${n.read ? '' : 'new'}`} onClick={() => onOpen(n)}>
           <Avatar a={n.actor} size={36} badge={false} />
           <span className="sq-notif-main">
