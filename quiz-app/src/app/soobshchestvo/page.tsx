@@ -320,7 +320,6 @@ function SoobshchestvoInner() {
   const [tab, setTab] = useState<'feed' | 'leaders' | 'notif'>('feed');
   const [unread, setUnread] = useState(0);
   const [onb, setOnb] = useState<Onboarding | null>(null);
-  const [composeSignal, setComposeSignal] = useState(0);
   const [composerOpen, setComposerOpen] = useState(false);
   const clearUnread = useCallback(() => setUnread(0), []);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -423,9 +422,12 @@ function SoobshchestvoInner() {
     const off = setTimeout(() => setBellTip(false), 7000);
     return () => { clearTimeout(on); clearTimeout(off); };
   }, [step4]);
-  const spotPostId = !openId && (onb?.step === 5 || onb?.step === 6)
-    ? posts.find((p) => p.id !== onb.introId && p.author.id !== me?.id)?.id ?? null
+  const spotPostId = !openId && tab === 'feed' && onb
+    ? onb.step === 2 ? onb.introId
+      : onb.step === 5 || onb.step === 6 ? posts.find((p) => p.id !== onb.introId && p.author.id !== me?.id)?.id ?? null
+        : null
     : null;
+  const spotPostLabel = onb?.step === 2 ? '👉 Открой эту ветку и представься' : onb?.step === 6 ? '👉 Ответь в этой ветке' : '👉 Открой ветку другого участника';
 
   // Пока идёт онбординг, после выхода из ветки поднимаем к карточке шагов:
   // там следующее задание. С задержкой, чтобы перебить восстановление прокрутки.
@@ -439,6 +441,9 @@ function SoobshchestvoInner() {
       else window.scrollTo({ top: 0, behavior: 'smooth' });
     }, 350);
   }, []);
+
+  // Первый заход: сразу показываем, куда нажать.
+  useEffect(() => { if (phase === 'ok') toCard(); }, [phase, toCard]);
 
   const closePost = useCallback(() => {
     setOpenId(null);
@@ -531,11 +536,7 @@ function SoobshchestvoInner() {
       )}
 
       {phase === 'ok' && me && onb && tab !== 'notif' && (
-        <OnboardingCard step={onb.step} unread={unread} spot={!openId && (onb.step === 2 || (onb.step === 4 && !composerOpen))}
-          onIntro={() => { setTab('feed'); openPost(onb.introId); }}
-          onBell={() => setTab('notif')}
-          onCompose={() => { setTab('feed'); setComposeSignal((n) => n + 1); }}
-          onHide={() => setOnb(null)} />
+        <OnboardingCard step={onb.step} unread={unread} onHide={() => setOnb(null)} />
       )}
 
       {phase === 'ok' && me && (
@@ -561,7 +562,7 @@ function SoobshchestvoInner() {
 
       {phase === 'ok' && me && tab === 'feed' && (
         <>
-          <Composer me={me} cats={cats} openSignal={composeSignal} spot={onb?.step === 4 && composerOpen}
+          <Composer me={me} cats={cats} spot={onb?.step === 4 && composerOpen} spotClosed={!openId && onb?.step === 4 && !composerOpen}
             onOpenChange={setComposerOpen} onDone={async (id) => { await loadFeed(); openPost(id); }} />
 
           <nav className="sq-filters" aria-label="Фильтр веток">
@@ -596,7 +597,7 @@ function SoobshchestvoInner() {
               <article key={p.id} className={`sq-card sq-post ${p.pinned ? 'sq-pinned' : ''} ${p.id === spotPostId ? 'sq-spot' : ''}`}
                 onClick={() => openPost(p.id)} role="button" tabIndex={0}
                 onKeyDown={(e) => { if (e.key === 'Enter') openPost(p.id); }}>
-                {p.id === spotPostId && <div className="sq-spot-label">👉 Открой эту ветку</div>}
+                {p.id === spotPostId && <div className="sq-spot-label">{spotPostLabel}</div>}
                 {p.pinned && <div className="sq-pin-label">📌 Закреплено</div>}
                 <div className="sq-post-head">
                   <Avatar a={p.author} />
@@ -756,10 +757,11 @@ const ONB_STEPS = [
   'Ответить другому участнику',
 ];
 
-function OnboardingCard({ step, unread, spot = false, onIntro, onBell, onCompose, onHide }: {
-  step: number; unread: number; spot?: boolean;
-  onIntro: () => void; onBell: () => void; onCompose: () => void; onHide: () => void;
-}) {
+/**
+ * Карточка прогресса. Кнопок-сокращений в ней нет: человек нажимает на
+ * настоящие элементы раздела (их подсвечиваем), так он и знакомится с интерфейсом.
+ */
+function OnboardingCard({ step, unread, onHide }: { step: number; unread: number; onHide: () => void }) {
   if (step >= 7) {
     return (
       <div className="sq-card sq-onb sq-onb-done">
@@ -769,18 +771,18 @@ function OnboardingCard({ step, unread, spot = false, onIntro, onBell, onCompose
       </div>
     );
   }
-  const action: Record<number, { text: string; btn?: string; on?: () => void }> = {
-    2: { text: 'Открой закреплённую ветку и напиши о себе в трёх строках.', btn: 'Открыть ветку', on: onIntro },
+  const action: Record<number, { text: string }> = {
+    2: { text: 'Открой закреплённую ветку «Кто ты, воин?» в ленте ниже и напиши о себе в трёх строках.' },
     3: unread > 0
-      ? { text: 'Тебе ответили! Загляни в 🔔.', btn: 'Открыть 🔔', on: onBell }
-      : { text: 'Ответ придёт сюда, в 🔔. Через пару секунд загорится цифра.' },
-    4: { text: 'Есть вопрос по контенту? Создай под него свою ветку, так ответ не потеряется.', btn: 'Создать ветку', on: onCompose },
+      ? { text: 'Тебе ответили! Нажми 🔔 наверху раздела.' }
+      : { text: 'Ответ придёт через пару секунд: загорится цифра на 🔔.' },
+    4: { text: 'Есть вопрос по контенту? Нажми «Создать ветку» над лентой, так ответ не потеряется в общем потоке.' },
     5: { text: 'Посмотри, о чём спрашивают другие. Открой любую ветку другого участника в ленте ниже.' },
     6: { text: 'Ответь автору, даже коротко: как сделал бы сам или что сработало у тебя.' },
   };
   const a = action[step];
   return (
-    <div className={`sq-card sq-onb ${spot ? 'sq-spot' : ''}`}>
+    <div className="sq-card sq-onb">
       <div className="sq-onb-head">
         <span className="sq-onb-title">Первые шаги</span>
         <span className="sq-onb-count">{step - 1} из {ONB_STEPS.length}</span>
@@ -801,7 +803,6 @@ function OnboardingCard({ step, unread, spot = false, onIntro, onBell, onCompose
       {a && (
         <div className="sq-onb-now">
           <p className="sq-onb-text">{a.text}</p>
-          {a.btn && <button className="sq-btn" onClick={a.on}>{a.btn}</button>}
         </div>
       )}
     </div>
@@ -849,10 +850,12 @@ function NotifView({ onOpen, onRead, spot = false }: { onOpen: (n: Notif) => voi
 
 // ─── новая ветка ──────────────────────────────────────────────
 
-function Composer({ me, cats, onDone, openSignal = 0, spot = false, onOpenChange }: {
+function Composer({ me, cats, onDone, openSignal = 0, spot = false, spotClosed = false, onOpenChange }: {
   me: Me; cats: Category[]; onDone: (id: string) => void; openSignal?: number;
   /** онбординг: подсветить раскрытую форму */
   spot?: boolean; onOpenChange?: (open: boolean) => void;
+  /** онбординг: подсветить свёрнутую кнопку «Создать ветку» */
+  spotClosed?: boolean;
 }) {
   const [open, setOpenState] = useState(false);
   const setOpen = useCallback((v: boolean) => { setOpenState(v); onOpenChange?.(v); }, [onOpenChange]);
@@ -905,7 +908,8 @@ function Composer({ me, cats, onDone, openSignal = 0, spot = false, onOpenChange
 
   if (!open) {
     return (
-      <button className="sq-card sq-compose-closed" onClick={() => setOpen(true)}>
+      <button className={`sq-card sq-compose-closed ${spotClosed ? 'sq-spot' : ''}`} onClick={() => setOpen(true)}>
+        {spotClosed && <span className="sq-coach sq-coach-up sq-coach-left">Нажми, чтобы создать ветку 👇</span>}
         <Avatar a={meAuthor} />
         <span className="sq-compose-ph">Создать ветку: вопрос, работа, победа…</span>
       </button>
