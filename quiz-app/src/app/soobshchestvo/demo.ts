@@ -62,8 +62,11 @@ const isOther = (p: P) => p.id !== INTRO_ID && p.author.id !== ME.id;
 
 function json(data: unknown) { return Promise.resolve(data); }
 
-function feed() {
-  const posts = [...state.posts].sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || last(b) - last(a));
+function feed(q = '') {
+  const needle = q.trim().toLowerCase();
+  const hit = (p: P) => !needle || p.title.toLowerCase().includes(needle) || p.body.toLowerCase().includes(needle)
+    || state.comments.some((c) => c.postId === p.id && c.body.toLowerCase().includes(needle));
+  const posts = [...state.posts].filter(hit).sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || last(b) - last(a));
   return {
     success: true, identified: true, allowed: true, me: { id: ME.id, isAdmin: false }, unread: unread(),
     onboarding: { step: step(), introId: INTRO_ID },
@@ -160,7 +163,7 @@ export function demoApi(path: string, init?: RequestInit): Promise<unknown> {
     if (u.searchParams.get('view') === 'notif') return json(notifs());
     const id = u.searchParams.get('post');
     if (id) return json(thread(id));
-    return json(feed());
+    return json(feed(u.searchParams.get('q') || ''));
   }
   const b = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
   if (b.action === 'comment') return json(comment(b));

@@ -63,6 +63,15 @@ const FALLBACK_CATEGORIES: Category[] = [
   { key: 'announce', label: 'Анонс', emoji: '📣', adminOnly: true },
 ];
 
+/** Для чего каждая категория: подсказка в форме новой ветки и в онбординге. */
+const CATEGORY_HINT: Record<string, string> = {
+  question: 'Застрял или не понимаешь, как сделать. Ответят Саша и участники.',
+  review: 'Скинь сценарий, рилс, оффер или профиль: разберём и скажем, что поправить.',
+  win: 'Залёт, заявка, продажа. Чтобы было видно, что работает, и другим было на что опереться.',
+  report: 'Что сделал по заданию недели и что получилось.',
+  announce: 'Новости и созвоны от Саши.',
+};
+
 /** Заголовок для фильтров во множественном числе. */
 const PLURAL: Record<string, string> = {
   question: 'Вопросы', review: 'На проверку', win: 'Победы', report: 'Отчёты', announce: 'Анонсы',
@@ -318,6 +327,23 @@ function SoobshchestvoInner() {
   const [posts, setPosts] = useState<Card[]>([]);
   const [filter, setFilter] = useState<string>(ALL);
   const [tab, setTab] = useState<'feed' | 'leaders' | 'notif'>('feed');
+  // Поиск по веткам и ответам (на сервере, от 2 символов).
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState<Card[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) { const t0 = setTimeout(() => { setFound(null); setSearching(false); }, 0); return () => clearTimeout(t0); }
+    let stop = false;
+    const t = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const data = await api<{ posts?: Card[] }>(`/api/cabinet/forum?q=${encodeURIComponent(q)}`);
+        if (!stop) setFound(data.posts || []);
+      } catch { if (!stop) setFound([]); } finally { if (!stop) setSearching(false); }
+    }, 300);
+    return () => { stop = true; clearTimeout(t); };
+  }, [query]);
   const [unread, setUnread] = useState(0);
   const [onb, setOnb] = useState<Onboarding | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
@@ -479,12 +505,12 @@ function SoobshchestvoInner() {
   }, [openId, lightbox, closePost]);
 
   const waitingCount = posts.filter((p) => p.waiting).length;
-  const visible = useMemo(() => posts.filter((p) => {
+  const visible = useMemo(() => (found ?? posts).filter((p) => {
     if (filter === ALL) return true;
     if (filter === WAITING) return p.waiting;
     if (filter === MINE) return p.author.id === me?.id;
     return p.category === filter;
-  }), [posts, filter, me]);
+  }), [posts, found, filter, me]);
 
   const catOf = (k: string) => cats.find((c) => c.key === k);
 
@@ -570,6 +596,18 @@ function SoobshchestvoInner() {
           <Composer me={me} cats={cats} stepTag={stepTag} spot={onb?.step === 4 && composerOpen} spotClosed={!openId && onb?.step === 4 && !composerOpen}
             onOpenChange={setComposerOpen} onDone={async (id) => { await loadFeed(); openPost(id); }} />
 
+          <div className="sq-search">
+            <span className="sq-search-ico" aria-hidden>🔎</span>
+            <input type="search" className="sq-input sq-search-input" placeholder="Поиск по веткам и ответам"
+              value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Поиск по сообществу" />
+            {query && <button type="button" className="sq-search-x" onClick={() => setQuery('')} aria-label="Очистить поиск">×</button>}
+          </div>
+          {found && (
+            <div className="sq-search-meta">
+              {searching ? 'Ищу…' : found.length ? `Нашлось: ${found.length} ${plural(found.length, 'ветка', 'ветки', 'веток')}` : ''}
+            </div>
+          )}
+
           <nav className="sq-filters" aria-label="Фильтр веток">
             {me.isAdmin && (
               <button className={`sq-chip sq-chip-wait ${filter === WAITING ? 'on' : ''}`} onClick={() => setFilter(WAITING)}>
@@ -589,7 +627,9 @@ function SoobshchestvoInner() {
 
           {visible.length === 0 && (
             <div className="sq-card sq-empty">
-              {posts.length === 0
+              {found
+                ? `По «${query.trim()}» ничего не нашлось. Задай вопрос своей веткой, так быстрее ответят.`
+                : posts.length === 0
                 ? 'Пока тихо. Создай первую ветку: вопрос, работу на проверку или свою победу.'
                 : filter === WAITING ? 'Все ответы даны 🙌' : 'Здесь пока пусто.'}
             </div>
@@ -931,14 +971,29 @@ function Composer({ me, cats, onDone, openSignal = 0, spot = false, spotClosed =
 
   return (
     <div className={`sq-card sq-compose ${spot ? 'sq-spot' : ''}`} ref={rootRef}>
-      <div className="sq-compose-label">Что это?</div>
-      <div className="sq-cat-row">
-        {cats.filter((c) => !c.adminOnly || me.isAdmin).map((c) => (
-          <button key={c.key} type="button" className={`sq-chip ${category === c.key ? 'on' : ''}`} onClick={() => setCategory(c.key)}>
-            {c.emoji} {c.label}
-          </button>
-        ))}
-      </div>
+      <div className="sq-compose-label">{spot ? 'Выбери, что это за ветка:' : 'Что это?'}</div>
+      {spot ? (
+        // Онбординг: все категории сразу с пояснением, для чего каждая.
+        <div className="sq-cat-guide">
+          {cats.filter((c) => !c.adminOnly || me.isAdmin).map((c) => (
+            <button key={c.key} type="button" className={`sq-cat-opt ${category === c.key ? 'on' : ''}`} onClick={() => setCategory(c.key)}>
+              <span className="sq-cat-opt-title">{c.emoji} {c.label}</span>
+              <span className="sq-cat-opt-hint">{CATEGORY_HINT[c.key]}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <>
+          <div className="sq-cat-row">
+            {cats.filter((c) => !c.adminOnly || me.isAdmin).map((c) => (
+              <button key={c.key} type="button" className={`sq-chip ${category === c.key ? 'on' : ''}`} onClick={() => setCategory(c.key)}>
+                {c.emoji} {c.label}
+              </button>
+            ))}
+          </div>
+          {CATEGORY_HINT[category] && <div className="sq-cat-hint">{CATEGORY_HINT[category]}</div>}
+        </>
+      )}
       <textarea ref={bodyRef} className="sq-input sq-textarea" rows={5} autoFocus
         placeholder="Что случилось, что делал, в чём вопрос. Ссылки можно вставлять как есть."
         value={body} onChange={(e) => setBody(e.target.value)} />
@@ -1334,6 +1389,21 @@ const CSS = `
     background: var(--sq-ok); color: #fff; font-weight: 800; font-size: 14px; padding: 10px 16px; border-radius: 999px;
     box-shadow: 0 8px 24px oklch(0.16 0.015 55 / .3); animation: sq-fade .2s ease; white-space: nowrap;
   }
+  .sq-search { position: relative; margin: 0 0 10px; }
+  .sq-search-ico { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); font-size: 14px; opacity: .7; }
+  .sq-search-input { padding-left: 38px; padding-right: 36px; border-radius: 14px; background: var(--sq-surface); }
+  .sq-search-input::-webkit-search-cancel-button { display: none; }
+  .sq-search-x { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: none; background: none; cursor: pointer; font-size: 20px; color: var(--sq-muted); padding: 2px 6px; }
+  .sq-search-meta { font-size: 12.5px; color: var(--sq-muted); font-weight: 600; margin: -2px 2px 10px; min-height: 0; }
+  .sq-cat-hint { font-size: 12.5px; color: var(--sq-muted); line-height: 1.4; margin: -2px 2px 10px; }
+  .sq-cat-guide { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+  .sq-cat-opt {
+    display: flex; flex-direction: column; gap: 2px; text-align: left; cursor: pointer; padding: 10px 12px; border-radius: 12px;
+    border: 1px solid var(--sq-line); background: var(--sq-surface); color: var(--sq-text);
+  }
+  .sq-cat-opt.on { border-color: var(--sq-text); box-shadow: inset 0 0 0 1px var(--sq-text); background: var(--sq-bg); }
+  .sq-cat-opt-title { font-weight: 800; font-size: 14px; }
+  .sq-cat-opt-hint { font-size: 12.5px; color: var(--sq-muted); line-height: 1.4; }
   .sq-spot-label { font-size: 12.5px; font-weight: 800; color: var(--sq-accent); margin-bottom: 10px; }
   .sq-tabs { position: relative; }
   .sq-viewer-bar { position: relative; }

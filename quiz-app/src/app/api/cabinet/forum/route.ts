@@ -14,6 +14,7 @@ export const runtime = 'nodejs';
 //   GET  /api/cabinet/forum?post=<id>      → ветка целиком с комментариями
 //   GET  /api/cabinet/forum?view=leaders   → рейтинг: 30 дней и всё время
 //   GET  /api/cabinet/forum?view=notif     → уведомления (и отметка «прочитано»)
+//   GET  /api/cabinet/forum?q=<текст>      → поиск по веткам и ответам
 //   POST /api/cabinet/forum { action, ... } → post | comment | delete | pin | solve
 //
 // Опознание и доступ — в resolveViewer (src/lib/forum.ts).
@@ -84,10 +85,27 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    // Поиск: по заголовку, тексту ветки и ответам в ней (без регистра).
+    const q = (request.nextUrl.searchParams.get('q') || '').trim().slice(0, 100);
+    let where: Record<string, unknown> = { deleted: false };
+    if (q) {
+      const inComments = await prisma.forumComment.findMany({
+        where: { deleted: false, body: { contains: q, mode: 'insensitive' } },
+        select: { postId: true }, take: 300,
+      });
+      where = {
+        deleted: false,
+        OR: [
+          { title: { contains: q, mode: 'insensitive' } },
+          { body: { contains: q, mode: 'insensitive' } },
+          { id: { in: [...new Set(inComments.map((c) => c.postId))] } },
+        ],
+      };
+    }
     const posts = await prisma.forumPost.findMany({
-      where: { deleted: false },
-      orderBy: [{ pinned: 'desc' }, { lastActivityAt: 'desc' }],
-      take: FEED_LIMIT,
+      where,
+      orderBy: q ? [{ lastActivityAt: 'desc' }] : [{ pinned: 'desc' }, { lastActivityAt: 'desc' }],
+      take: q ? 50 : FEED_LIMIT,
     });
 
     // Кто отвечал: до четырёх последних комментаторов на карточку.
