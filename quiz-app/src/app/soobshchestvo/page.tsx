@@ -857,6 +857,16 @@ function Composer({ me, cats, onDone, openSignal = 0, spot = false, onOpenChange
   const [sending, setSending] = useState(false);
   const up = useUploads(10);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Форма растёт вместе с текстом, чтобы длинное сообщение было видно целиком.
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const a = bodyRef.current;
+    if (!a) return;
+    const max = Math.round(window.innerHeight * 0.6);
+    a.style.height = 'auto';
+    a.style.height = `${Math.min(Math.max(a.scrollHeight + 2, 110), max)}px`;
+    a.style.overflowY = a.scrollHeight > max ? 'auto' : 'hidden';
+  }, [body, open]);
   const meAuthor: Author = { id: me.id, name: me.isAdmin ? 'Саша' : 'Я', username: null, isAdmin: me.isAdmin };
 
   async function submit() {
@@ -898,7 +908,7 @@ function Composer({ me, cats, onDone, openSignal = 0, spot = false, onOpenChange
           </button>
         ))}
       </div>
-      <textarea className="sq-input sq-textarea" rows={5} autoFocus
+      <textarea ref={bodyRef} className="sq-input sq-textarea" rows={5} autoFocus
         placeholder="Что случилось, что делал, в чём вопрос. Ссылки можно вставлять как есть."
         value={body} onChange={(e) => setBody(e.target.value)} />
       <input className="sq-input sq-title-input sq-title-opt" placeholder="Заголовок, если хочешь. Нет — возьмём первую строку" maxLength={140}
@@ -995,10 +1005,13 @@ function Thread({ id, me, cats, focusComment, hint, onSent, onClose, onDeleted, 
   useEffect(() => {
     const a = areaRef.current;
     if (!a) return;
+    // Потолок: почти полэкрана, дальше прокрутка внутри поля. Пересчёт и когда
+    // поле только появилось (шаблон знакомства вставлен до загрузки ветки).
+    const max = Math.max(180, Math.round(window.innerHeight * 0.45));
     a.style.height = 'auto';
-    a.style.height = `${Math.min(a.scrollHeight, 180)}px`;
-    a.style.overflowY = a.scrollHeight > 180 ? 'auto' : 'hidden';
-  }, [text]);
+    a.style.height = `${Math.min(a.scrollHeight + 2, max)}px`;
+    a.style.overflowY = a.scrollHeight > max ? 'auto' : 'hidden';
+  }, [text, post]);
 
   async function act(payload: Record<string, unknown>) {
     const res = await api<{ success: boolean; error?: string }>('/api/cabinet/forum', {
@@ -1350,7 +1363,7 @@ const CSS = `
   .sq-input:focus { outline: none; border-color: var(--sq-accent); }
   .sq-title-input { font-weight: 700; margin-bottom: 8px; }
   .sq-title-opt { font-weight: 400; margin: 8px 0 0; }
-  .sq-textarea { resize: vertical; min-height: 110px; line-height: 1.5; }
+  .sq-textarea { resize: vertical; min-height: 110px; max-height: 60vh; line-height: 1.5; }
   .sq-compose-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
   .sq-flex { flex: 1; }
   .sq-ghost {
@@ -1507,7 +1520,8 @@ const CSS = `
   .sq-reply-to span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sq-reply-to button { background: none; border: none; cursor: pointer; font-size: 18px; color: var(--sq-muted); line-height: 1; padding: 0 2px; }
   .sq-reply-row { display: flex; align-items: flex-end; gap: 8px; }
-  .sq-reply-area { resize: none; line-height: 1.45; padding: 10px 13px; border-radius: 20px; min-height: 42px; max-height: 180px; overflow-y: hidden; }
+  .sq-reply-area { resize: none; line-height: 1.45; padding: 10px 13px; border-radius: 20px; min-height: 42px; max-height: 45vh; overflow-y: hidden; }
+  @media (pointer: fine) { .sq-reply-area { resize: vertical; border-radius: 16px; } }
   .sq-attach {
     flex: 0 0 auto; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--sq-line);
     background: var(--sq-bg); cursor: pointer; font-size: 17px;
