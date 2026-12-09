@@ -388,6 +388,14 @@ function SoobshchestvoInner() {
     url.searchParams.set('post', id); url.searchParams.delete('c');
     window.history.pushState({ post: id }, '', url);
   };
+  // Шаг онбординга сменился — поднимаем к карточке, чтобы было видно, что дальше.
+  const prevStep = useRef<number | null>(null);
+  useEffect(() => {
+    const st = onb?.step ?? null;
+    if (prevStep.current != null && st != null && st !== prevStep.current) window.scrollTo({ top: 0, behavior: 'smooth' });
+    prevStep.current = st;
+  }, [onb?.step]);
+
   // Ждём автоответ на знакомство: подтягиваем ленту, чтобы загорелся 🔔.
   useEffect(() => {
     if (onb?.step !== 3 || unread > 0) return;
