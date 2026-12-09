@@ -1285,6 +1285,7 @@ const CSS = `
   .sq-coach-up { top: auto; bottom: calc(100% + 12px); }
   .sq-coach-up::before { top: auto; bottom: -6px; }
   .sq-reply { position: relative; }
+  .sq-reply > .sq-coach-left { left: max(8px, calc(50% - 302px)); margin: 0; }
   .sq-notif.sq-spot { overflow: visible; }
   @keyframes sq-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(3px); } }
   .sq-notif-tip { padding: 8px 10px 2px; }
