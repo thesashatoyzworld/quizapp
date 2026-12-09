@@ -401,6 +401,8 @@ function SoobshchestvoInner() {
   const threadHint: ThreadHint | null = !onb || !openId ? null
     : openId === onb.introId && onb.step === 4
       ? { text: 'Тебе ответили 🎉 Дальше такие ответы ищи в 🔔 наверху раздела. Нажми «Назад»: там следующий шаг.', spot: 'back', bubble: 'Нажми «Назад»' }
+    : onb.step === 5 && openCard && openCard.author.id === me?.id
+      ? { text: 'Ветка создана ✅ Ответы на неё придут в 🔔. Следующий шаг: нажми «Назад» и загляни в ветки других участников.', spot: 'back', bubble: 'Нажми «Назад»', delay: 1500 }
     : onb.step === 3 && unread > 0
       ? { text: 'Тебе ответили! Теперь найди, где живут ответы: нажми «Назад», потом 🔔.', spot: 'back', bubble: 'Нажми «Назад»', live: true }
       : openId === onb.introId && onb.step === 2
@@ -944,7 +946,7 @@ function Composer({ me, cats, onDone, openSignal = 0, spot = false, onOpenChange
 // ─── ветка целиком ────────────────────────────────────────────
 
 /** Подсказка в ветке. spot — что подсветить: кнопку «Назад» или поле ответа. */
-interface ThreadHint { text: string; prefill?: string; live?: boolean; spot?: 'back' | 'input'; bubble?: string }
+interface ThreadHint { text: string; prefill?: string; live?: boolean; spot?: 'back' | 'input'; bubble?: string; delay?: number }
 
 function Thread({ id, me, cats, focusComment, hint, onSent, onClose, onDeleted, onImage, onLink }: {
   id: string; me: Me; cats: Category[]; focusComment: string | null;
@@ -994,9 +996,9 @@ function Thread({ id, me, cats, focusComment, hint, onSent, onClose, onDeleted, 
   const [backSpot, setBackSpot] = useState(false);
   useEffect(() => {
     if (!wantBack) { setBackSpot(false); return; }
-    const t = setTimeout(() => setBackSpot(true), 4000);
+    const t = setTimeout(() => setBackSpot(true), hint?.delay ?? 4000);
     return () => clearTimeout(t);
-  }, [wantBack]);
+  }, [wantBack, hint?.delay]);
 
   // Ждём ответ (автоответ на знакомство) — перечитываем ветку.
   const live = !!hint?.live;
