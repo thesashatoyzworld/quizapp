@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import {
-  CATEGORIES, FORUM_ADMINS, LIMITS, addComment, cleanText, ensureMember, isCategory, loadAuthors,
-  notifyNewPost, ownImages, postTitle, resolveViewer,
+  CATEGORIES, FORUM_ADMINS, LEVELS, LIMITS, addComment, cleanText, ensureMember, isCategory, levelOf,
+  loadAuthors, loadPoints, nextLevelAt, notifyNewPost, ownImages, postTitle, resolveViewer,
 } from '@/lib/forum';
 
 export const runtime = 'nodejs';
@@ -11,6 +11,7 @@ export const runtime = 'nodejs';
 //
 //   GET  /api/cabinet/forum                → лента веток
 //   GET  /api/cabinet/forum?post=<id>      → ветка целиком с комментариями
+//   GET  /api/cabinet/forum?view=leaders   → рейтинг: 30 дней и всё время
 //   POST /api/cabinet/forum { action, ... } → post | comment | delete | pin | solve
 //
 // Опознание и доступ — в resolveViewer (src/lib/forum.ts).
@@ -34,6 +35,10 @@ export async function GET(request: NextRequest) {
 
     const me = { id: String(viewer.telegramId), isAdmin: viewer.isAdmin };
     const admins = new Set([...FORUM_ADMINS].map(String));
+
+    if (request.nextUrl.searchParams.get('view') === 'leaders') {
+      return NextResponse.json({ success: true, identified: true, allowed: true, me, ...(await leaders(viewer.telegramId, admins)) });
+    }
 
     const postId = request.nextUrl.searchParams.get('post');
     if (postId) {
@@ -185,6 +190,44 @@ export async function POST(request: NextRequest) {
     console.error('[forum] POST error:', error);
     return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
   }
+}
+
+const LEADERS_TOP = 30;
+
+/** Рейтинг: кто сколько написал за 30 дней и за всё время, без Саши. */
+async function leaders(meTg: number, admins: Set<string>) {
+  const since = new Date(Date.now() - 30 * 86400_000);
+  const [all, month] = await Promise.all([loadPoints(), loadPoints({ since })]);
+  const rank = (m: Map<string, number>) => [...m.entries()]
+    .filter(([id, n]) => !admins.has(id) && n > 0)
+    .sort((a, b) => b[1] - a[1]);
+  const allRanked = rank(all);
+  const monthRanked = rank(month);
+  const top = (list: [string, number][]) => list.slice(0, LEADERS_TOP);
+  const authors = await loadAuthors([...top(allRanked), ...top(monthRanked)].map(([id]) => BigInt(id)));
+  const rows = (list: [string, number][]) => top(list).map(([id, points], i) => ({
+    rank: i + 1, points, author: authors.get(id),
+  }));
+
+  const myId = String(meTg);
+  const myPoints = all.get(myId) ?? 0;
+  const idx = (list: [string, number][]) => {
+    const i = list.findIndex(([id]) => id === myId);
+    return i >= 0 ? i + 1 : null;
+  };
+  return {
+    levels: LEVELS,
+    all: rows(allRanked),
+    month: rows(monthRanked),
+    mine: admins.has(myId) ? null : {
+      points: myPoints,
+      monthPoints: month.get(myId) ?? 0,
+      level: levelOf(myPoints),
+      next: nextLevelAt(myPoints),
+      rankAll: idx(allRanked),
+      rankMonth: idx(monthRanked),
+    },
+  };
 }
 
 function bad(error: string, status = 400) {

@@ -47,6 +47,14 @@ CREATE TABLE IF NOT EXISTS forum_member (
   updated_at  TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Аватарки из Телеграма (кэш на неделю). data NULL = фото нет.
+CREATE TABLE IF NOT EXISTS forum_avatar (
+  telegram_id BIGINT PRIMARY KEY,
+  mime        TEXT,
+  data        BYTEA,
+  fetched_at  TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS forum_image (
   id         TEXT PRIMARY KEY,
   owner_tg   BIGINT NOT NULL,

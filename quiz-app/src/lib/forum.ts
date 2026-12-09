@@ -157,22 +157,65 @@ export async function ensureMember(telegramId: number) {
   return prisma.forumMember.create({ data: { telegramId: BigInt(telegramId), name, username } });
 }
 
-export interface Author { id: string; name: string; username: string | null; isAdmin: boolean }
+export interface Author { id: string; name: string; username: string | null; isAdmin: boolean; level: number }
+
+// ─────────────────────────────────────────────────────────────
+// Рейтинг как в Skool: каждое сообщение (ветка или комментарий) = 1 очко,
+// очки дают уровень. Саша в рейтинге не участвует, у него уровня нет.
+// Порог уровня N = LEVELS[N-1] сообщений.
+// ─────────────────────────────────────────────────────────────
+
+export const LEVELS = [0, 5, 15, 30, 60, 100, 200, 400, 800];
+
+export function levelOf(points: number): number {
+  let level = 1;
+  LEVELS.forEach((t, i) => { if (points >= t) level = i + 1; });
+  return level;
+}
+
+/** Сколько сообщений нужно для следующего уровня; null — уровень последний. */
+export function nextLevelAt(points: number): number | null {
+  return LEVELS.find((t) => t > points) ?? null;
+}
+
+/** Очки по авторам: живые ветки + живые комментарии. since — только за период. */
+export async function loadPoints(opts: { ids?: bigint[]; since?: Date } = {}): Promise<Map<string, number>> {
+  const where = {
+    deleted: false,
+    ...(opts.ids ? { authorTg: { in: opts.ids } } : {}),
+    ...(opts.since ? { createdAt: { gte: opts.since } } : {}),
+  };
+  const [posts, comments] = await Promise.all([
+    prisma.forumPost.groupBy({ by: ['authorTg'], where, _count: { _all: true } }),
+    prisma.forumComment.groupBy({ by: ['authorTg'], where, _count: { _all: true } }),
+  ]);
+  const map = new Map<string, number>();
+  for (const r of [...posts, ...comments]) {
+    const k = String(r.authorTg);
+    map.set(k, (map.get(k) ?? 0) + r._count._all);
+  }
+  return map;
+}
 
 /** Авторы пачкой: одна выборка на всю ленту. */
 export async function loadAuthors(ids: bigint[]): Promise<Map<string, Author>> {
   const uniq = [...new Set(ids.map(String))];
-  const rows = uniq.length
-    ? await prisma.forumMember.findMany({ where: { telegramId: { in: uniq.map((x) => BigInt(x)) } } })
-    : [];
+  const [rows, points] = uniq.length
+    ? await Promise.all([
+        prisma.forumMember.findMany({ where: { telegramId: { in: uniq.map((x) => BigInt(x)) } } }),
+        loadPoints({ ids: uniq.map((x) => BigInt(x)) }),
+      ])
+    : [[], new Map<string, number>()];
   const map = new Map<string, Author>();
   for (const id of uniq) {
     const row = rows.find((r) => String(r.telegramId) === id);
+    const isAdmin = FORUM_ADMINS.has(Number(id));
     map.set(id, {
       id,
       name: row?.name || 'Участник',
       username: row?.username ?? null,
-      isAdmin: FORUM_ADMINS.has(Number(id)),
+      isAdmin,
+      level: isAdmin ? 0 : levelOf(points.get(id) ?? 0),
     });
   }
   return map;

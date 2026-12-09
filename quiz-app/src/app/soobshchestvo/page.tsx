@@ -11,7 +11,12 @@ import OpenInBrowser from '@/components/OpenInBrowser';
 // Опознание: в Mini App шлём подписанную initData заголовком x-tg-init-data,
 // в браузере работает сессия-cookie после Login Widget.
 
-interface Author { id: string; name: string; username: string | null; isAdmin: boolean }
+interface Author { id: string; name: string; username: string | null; isAdmin: boolean; level?: number }
+interface LeaderRow { rank: number; points: number; author: Author }
+interface Leaders {
+  levels: number[]; all: LeaderRow[]; month: LeaderRow[];
+  mine: { points: number; monthPoints: number; level: number; next: number | null; rankAll: number | null; rankMonth: number | null } | null;
+}
 interface Category { key: string; label: string; emoji: string; adminOnly?: boolean }
 interface Card {
   id: string; category: string; title: string; excerpt: string;
@@ -111,12 +116,26 @@ function hueOf(id: string) {
   return HUES[h % HUES.length];
 }
 
-function Avatar({ a, size = 36 }: { a: Author; size?: number }) {
+/** Аватарки, которых нет в Телеграме: второй раз не просим. */
+const noPhoto = new Set<string>();
+
+function Avatar({ a, size = 36, badge = size >= 32 }: { a: Author; size?: number; badge?: boolean }) {
+  const [failed, setFailed] = useState(noPhoto.has(a.id));
   const letters = a.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '·';
   const style = a.isAdmin
     ? { width: size, height: size, fontSize: size * 0.38, background: 'var(--sq-text)', color: 'var(--sq-bg)' }
     : { width: size, height: size, fontSize: size * 0.38, background: `oklch(0.90 0.06 ${hueOf(a.id)})`, color: `oklch(0.38 0.10 ${hueOf(a.id)})` };
-  return <span className="sq-ava" style={style} aria-hidden>{letters}</span>;
+  return (
+    <span className="sq-ava" style={style} aria-hidden>
+      {letters}
+      {!failed && /^\d+$/.test(a.id) && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img className="sq-ava-img" src={`/api/cabinet/forum/avatar?id=${a.id}`} alt="" loading="lazy"
+          onError={() => { noPhoto.add(a.id); setFailed(true); }} />
+      )}
+      {badge && !!a.level && <span className="sq-lvl" title={`Уровень ${a.level}`}>{a.level}</span>}
+    </span>
+  );
 }
 
 function Name({ a }: { a: Author }) {
@@ -244,6 +263,7 @@ function SoobshchestvoInner() {
   const [cats, setCats] = useState<Category[]>(FALLBACK_CATEGORIES);
   const [posts, setPosts] = useState<Card[]>([]);
   const [filter, setFilter] = useState<string>(ALL);
+  const [tab, setTab] = useState<'feed' | 'leaders'>('feed');
   const [openId, setOpenId] = useState<string | null>(null);
   const [focusComment, setFocusComment] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ ids: string[]; i: number } | null>(null);
@@ -392,6 +412,15 @@ function SoobshchestvoInner() {
       )}
 
       {phase === 'ok' && me && (
+        <div className="sq-tabs" role="tablist">
+          <button role="tab" aria-selected={tab === 'feed'} className={tab === 'feed' ? 'on' : ''} onClick={() => setTab('feed')}>Ветки</button>
+          <button role="tab" aria-selected={tab === 'leaders'} className={tab === 'leaders' ? 'on' : ''} onClick={() => setTab('leaders')}>🏆 Рейтинг</button>
+        </div>
+      )}
+
+      {phase === 'ok' && me && tab === 'leaders' && <LeadersView me={me} />}
+
+      {phase === 'ok' && me && tab === 'feed' && (
         <>
           <Composer me={me} cats={cats} onDone={async (id) => { await loadFeed(); openPost(id); }} />
 
@@ -490,6 +519,86 @@ function SoobshchestvoInner() {
 
       <style>{CSS}</style>
     </main>
+  );
+}
+
+// ─── рейтинг ──────────────────────────────────────────────────
+
+function LeadersView({ me }: { me: Me }) {
+  const [data, setData] = useState<Leaders | null>(null);
+  const [err, setErr] = useState(false);
+  const [period, setPeriod] = useState<'month' | 'all'>('month');
+
+  useEffect(() => {
+    api<{ success: boolean } & Leaders>('/api/cabinet/forum?view=leaders')
+      .then((d) => (d.success ? setData(d) : setErr(true)))
+      .catch(() => setErr(true));
+  }, []);
+
+  if (err) return <div className="sq-card sq-empty">Рейтинг не загрузился, попробуй позже.</div>;
+  if (!data) return <div className="sq-state"><div className="sq-spinner" /></div>;
+
+  const rows = period === 'month' ? data.month : data.all;
+  const mine = data.mine;
+  const progress = mine && mine.next != null
+    ? (() => {
+        const from = data.levels[mine.level - 1] ?? 0;
+        return Math.max(0, Math.min(1, (mine.points - from) / (mine.next - from)));
+      })()
+    : 1;
+
+  return (
+    <>
+      {mine && (
+        <div className="sq-card sq-me">
+          <div className="sq-me-head">
+            <Avatar a={{ id: me.id, name: 'Я', username: null, isAdmin: false, level: mine.level }} size={48} />
+            <div>
+              <div className="sq-me-level">Уровень {mine.level}</div>
+              <div className="sq-meta-line">
+                {mine.points} {plural(mine.points, 'сообщение', 'сообщения', 'сообщений')} всего
+                {mine.rankMonth ? ` · ${mine.rankMonth} место за 30 дней` : ''}
+              </div>
+            </div>
+          </div>
+          <div className="sq-bar"><span style={{ width: `${Math.round(progress * 100)}%` }} /></div>
+          <div className="sq-me-next">
+            {mine.next != null
+              ? <>До уровня {mine.level + 1}: ещё {mine.next - mine.points} {plural(mine.next - mine.points, 'сообщение', 'сообщения', 'сообщений')}</>
+              : 'Максимальный уровень 🔥'}
+          </div>
+        </div>
+      )}
+
+      <div className="sq-card sq-levels">
+        <div className="sq-compose-label">Уровни</div>
+        <div className="sq-levels-row">
+          {data.levels.map((t, i) => (
+            <span key={i} className={`sq-level-cell ${mine && mine.level === i + 1 ? 'on' : ''}`}>
+              <b>{i + 1}</b><small>{t}+</small>
+            </span>
+          ))}
+        </div>
+        <div className="sq-levels-note">Каждая ветка и каждый ответ = 1 сообщение.</div>
+      </div>
+
+      <nav className="sq-filters" aria-label="Период">
+        <button className={`sq-chip ${period === 'month' ? 'on' : ''}`} onClick={() => setPeriod('month')}>За 30 дней</button>
+        <button className={`sq-chip ${period === 'all' ? 'on' : ''}`} onClick={() => setPeriod('all')}>За всё время</button>
+      </nav>
+
+      <div className="sq-card sq-board">
+        {rows.length === 0 && <div className="sq-empty">Пока никого. Напиши первым и займи первое место.</div>}
+        {rows.map((r) => (
+          <div key={r.author.id} className={`sq-board-row ${r.author.id === me.id ? 'sq-board-me' : ''}`}>
+            <span className={`sq-rank sq-rank-${r.rank}`}>{r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1] : r.rank}</span>
+            <Avatar a={r.author} size={34} />
+            <span className="sq-board-name"><Name a={r.author} /></span>
+            <span className="sq-board-pts">{r.points}</span>
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -803,6 +912,44 @@ const CSS = `
     flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
     font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; letter-spacing: -0.02em; line-height: 1;
   }
+  .sq-ava { position: relative; }
+  .sq-ava-img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+  .sq-lvl {
+    position: absolute; right: -3px; bottom: -3px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px;
+    background: var(--sq-accent); color: #fff; border: 2px solid var(--sq-surface);
+    font-family: 'Archivo', system-ui, sans-serif; font-size: 10px; font-weight: 800; line-height: 13px; text-align: center;
+  }
+  .sq-tabs {
+    display: flex; gap: 4px; padding: 4px; margin-bottom: 12px; background: var(--sq-surface);
+    border: 1px solid var(--sq-line); border-radius: 14px;
+  }
+  .sq-tabs button {
+    flex: 1; cursor: pointer; border: none; background: none; color: var(--sq-muted); padding: 9px 10px; border-radius: 10px;
+    font-family: 'Archivo', system-ui, sans-serif !important; font-weight: 800; font-size: 14px;
+  }
+  .sq-tabs button.on { background: var(--sq-text); color: var(--sq-bg); }
+  .sq-me-head { display: flex; align-items: center; gap: 12px; }
+  .sq-me-level { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 20px; letter-spacing: -0.02em; }
+  .sq-bar { height: 8px; border-radius: 999px; background: var(--sq-line); margin-top: 14px; overflow: hidden; }
+  .sq-bar span { display: block; height: 100%; background: var(--sq-accent); border-radius: 999px; }
+  .sq-me-next { font-size: 13px; font-weight: 600; color: var(--sq-muted); margin-top: 8px; }
+  .sq-levels-row { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; }
+  .sq-level-cell {
+    display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 0; border-radius: 9px; background: var(--sq-bg);
+  }
+  .sq-level-cell b { font-family: 'Archivo', system-ui, sans-serif; font-size: 14px; }
+  .sq-level-cell small { font-size: 10px; color: var(--sq-muted); font-weight: 600; }
+  .sq-level-cell.on { background: var(--sq-accent); color: #fff; }
+  .sq-level-cell.on small { color: #fff; opacity: .85; }
+  .sq-levels-note { font-size: 12px; color: var(--sq-muted); margin-top: 10px; }
+  .sq-board { padding: 6px 8px; }
+  .sq-board-row { display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 12px; }
+  .sq-board-row + .sq-board-row { border-top: 1px solid var(--sq-line); }
+  .sq-board-me { background: var(--sq-accent-soft); }
+  .sq-rank { width: 26px; text-align: center; font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 14px; color: var(--sq-muted); }
+  .sq-rank-1, .sq-rank-2, .sq-rank-3 { font-size: 19px; }
+  .sq-board-name { flex: 1; min-width: 0; overflow: hidden; }
+  .sq-board-pts { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 15px; }
   .sq-name { font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .sq-admin {
     font-size: 10.5px; font-weight: 700; color: var(--sq-accent); background: var(--sq-accent-soft);
