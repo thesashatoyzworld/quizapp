@@ -1382,7 +1382,7 @@ const CSS = `
   .sq-skip {
     position: fixed; z-index: 1200; left: 50%; transform: translateX(-50%); bottom: max(14px, env(safe-area-inset-bottom));
     cursor: pointer; border: 1px solid oklch(1 0 0 / .35); background: oklch(0.16 0.015 55 / .85); color: #fff;
-    font-size: 12.5px; font-weight: 700; padding: 8px 12px; border-radius: 999px;
+    font-size: 12.5px; font-weight: 700; padding: 8px 12px; border-radius: 999px; white-space: nowrap;
   }
   .sq-toast {
     position: fixed; z-index: 1300; left: 50%; top: 40vh; transform: translateX(-50%);
@@ -1480,7 +1480,8 @@ const CSS = `
   .sq-title-input { font-weight: 700; margin-bottom: 8px; }
   .sq-title-opt { font-weight: 400; margin: 8px 0 0; }
   .sq-textarea { resize: vertical; min-height: 110px; max-height: 60vh; line-height: 1.5; }
-  .sq-compose-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  .sq-compose-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+  .sq-compose-actions .sq-btn { white-space: nowrap; margin-left: auto; }
   .sq-flex { flex: 1; }
   .sq-ghost {
     background: none; border: none; cursor: pointer; color: var(--sq-muted); font-weight: 600; font-size: 13.5px;
