@@ -707,7 +707,7 @@ function SoobshchestvoInner() {
         </div>
       )}
 
-      {phase === 'ok' && onb && onb.step < 7 && !openId && (
+      {phase === 'ok' && onb && onb.step < 7 && !openId && !composerOpen && (
         <button type="button" className="sq-skip" onClick={() => {
           if (confirm('Пропустить первые шаги? Подсказки больше не покажем.')) setOnb(null);
         }}>Пропустить обучение</button>
@@ -1391,7 +1391,7 @@ const CSS = `
   }
   .sq-search { position: relative; margin: 0 0 10px; }
   .sq-search-ico { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); font-size: 14px; opacity: .7; }
-  .sq-search-input { padding-left: 38px; padding-right: 36px; border-radius: 14px; background: var(--sq-surface); }
+  .sq-search .sq-search-input { padding-left: 40px; padding-right: 38px; border-radius: 14px; background: var(--sq-surface); }
   .sq-search-input::-webkit-search-cancel-button { display: none; }
   .sq-search-x { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: none; background: none; cursor: pointer; font-size: 20px; color: var(--sq-muted); padding: 2px 6px; }
   .sq-search-meta { font-size: 12.5px; color: var(--sq-muted); font-weight: 600; margin: -2px 2px 10px; min-height: 0; }
