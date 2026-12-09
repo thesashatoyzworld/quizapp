@@ -429,15 +429,6 @@ function SoobshchestvoInner() {
     const off = setTimeout(() => setToast(null), 2400);
     return () => { clearTimeout(on); clearTimeout(off); };
   }, [onb?.step]);
-  // Ответ увидели прямо в ветке — в ленте коротко показываем, где 🔔, без затемнения.
-  const [bellTip, setBellTip] = useState(false);
-  const step4 = onb?.step === 4;
-  useEffect(() => {
-    if (!step4) return;
-    const on = setTimeout(() => setBellTip(true), 0);
-    const off = setTimeout(() => setBellTip(false), 7000);
-    return () => { clearTimeout(on); clearTimeout(off); };
-  }, [step4]);
   const spotPostId = !openId && tab === 'feed' && onb
     ? onb.step === 2 ? onb.introId
       : onb.step === 5 || onb.step === 6 ? posts.find((p) => p.id !== onb.introId && p.author.id !== me?.id)?.id ?? null
@@ -563,9 +554,7 @@ function SoobshchestvoInner() {
             aria-label={`Уведомления${unread ? `, новых: ${unread}` : ''}`}>
             🔔{unread > 0 && <span className="sq-tab-n">{unread > 99 ? '99+' : unread}</span>}
           </button>
-          {spotBell && <span className="sq-coach sq-coach-right" role="status">{stepTag}Тебе ответили! Нажми 🔔</span>}
-          {!spotBell && bellTip && !openId && tab === 'feed' && <span className="sq-coach sq-coach-right" role="status">Здесь будут ответы тебе 🔔</span>}
-        </div>
+          {spotBell && <span className="sq-coach sq-coach-right" role="status">{stepTag}Тебе ответили! Нажми 🔔</span>}        </div>
       )}
 
       {GAME && phase === 'ok' && me && tab === 'leaders' && <LeadersView me={me} />}
@@ -659,6 +648,7 @@ function SoobshchestvoInner() {
 
       {openId && me && (
         <Thread id={openId} me={me} cats={cats} focusComment={focusComment} hint={threadHint} stepTag={stepTag}
+          onLoaded={() => { if (onbRef.current) loadFeed().catch(() => {}); }}
           onSent={() => { loadFeed().catch(() => {}); }}
           onClose={() => { if (window.history.state?.post) window.history.back(); else closePost(); }}
           onDeleted={() => { setOpenId(null); closePost(); }}
@@ -975,9 +965,11 @@ function Composer({ me, cats, onDone, openSignal = 0, spot = false, spotClosed =
 /** Подсказка в ветке. spot — что подсветить: кнопку «Назад» или поле ответа. */
 interface ThreadHint { text: string; prefill?: string; live?: boolean; spot?: 'back' | 'input'; bubble?: string; delay?: number }
 
-function Thread({ id, me, cats, focusComment, hint, stepTag = '', onSent, onClose, onDeleted, onImage, onLink }: {
+function Thread({ id, me, cats, focusComment, hint, stepTag = '', onSent, onLoaded, onClose, onDeleted, onImage, onLink }: {
   id: string; me: Me; cats: Category[]; focusComment: string | null;
   hint?: ThreadHint | null; stepTag?: string; onSent?: () => void;
+  /** ветка открылась (для онбординга: «открыл чужую ветку» засчитывается сразу) */
+  onLoaded?: () => void;
   onClose: () => void; onDeleted: () => void;
   onImage: (ids: string[], i: number) => void; onLink: (u: string) => void;
 }) {
@@ -1000,7 +992,9 @@ function Thread({ id, me, cats, focusComment, hint, stepTag = '', onSent, onClos
     setPost(data.post); setComments(data.comments || []);
   }, [id]);
 
-  useEffect(() => { load().catch(() => setMissing(true)); }, [load]);
+  const onLoadedRef = useRef(onLoaded);
+  useEffect(() => { onLoadedRef.current = onLoaded; }, [onLoaded]);
+  useEffect(() => { load().then(() => onLoadedRef.current?.()).catch(() => setMissing(true)); }, [load]);
 
   // Шаблон в поле ответа (знакомство) — один раз, пока человек сам ничего не набрал.
   const prefill = hint?.prefill;
@@ -1331,7 +1325,7 @@ const CSS = `
   @keyframes sq-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(3px); } }
   .sq-notif-tip { padding: 8px 10px 2px; }
   .sq-skip {
-    position: fixed; z-index: 1200; right: 12px; top: max(12px, env(safe-area-inset-top));
+    position: fixed; z-index: 1200; left: 50%; transform: translateX(-50%); bottom: max(14px, env(safe-area-inset-bottom));
     cursor: pointer; border: 1px solid oklch(1 0 0 / .35); background: oklch(0.16 0.015 55 / .85); color: #fff;
     font-size: 12.5px; font-weight: 700; padding: 8px 12px; border-radius: 999px;
   }

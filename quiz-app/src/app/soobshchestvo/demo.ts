@@ -115,7 +115,6 @@ function notifs() {
     ...n, createdAt: iso(n.createdAt), commentId: n.commentId,
     postTitle: state.posts.find((p) => p.id === n.postId)?.title ?? '',
   }));
-  if (state.steps.intro) state.steps.notifSeen = state.steps.notifSeen || state.notifs.length > 0;
   state.notifs.forEach((n) => { n.read = true; });
   return { success: true, identified: true, allowed: true, me: { id: ME.id, isAdmin: false }, items };
 }
