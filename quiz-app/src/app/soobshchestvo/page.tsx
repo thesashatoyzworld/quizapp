@@ -967,6 +967,15 @@ function Thread({ id, me, cats, focusComment, hint, onSent, onClose, onDeleted, 
     seenCount.current = n;
   }, [comments, hint?.live]);
 
+  // «Назад» подсвечиваем не сразу: сначала даём прочитать пришедший ответ.
+  const wantBack = hint?.spot === 'back';
+  const [backSpot, setBackSpot] = useState(false);
+  useEffect(() => {
+    if (!wantBack) { setBackSpot(false); return; }
+    const t = setTimeout(() => setBackSpot(true), 4000);
+    return () => clearTimeout(t);
+  }, [wantBack]);
+
   // Ждём ответ (автоответ на знакомство) — перечитываем ветку.
   const live = !!hint?.live;
   useEffect(() => {
@@ -1060,8 +1069,8 @@ function Thread({ id, me, cats, focusComment, hint, onSent, onClose, onDeleted, 
   return (
     <div className="sq-viewer" role="dialog" aria-modal="true" aria-label={post?.title || 'Ветка'}>
       <div className="sq-viewer-bar">
-        <button className={`sq-viewer-back ${hint?.spot === 'back' ? 'sq-spot' : ''}`} onClick={onClose}><span className="sq-viewer-chev">‹</span> Назад</button>
-        {hint?.bubble && hint.spot === 'back' && <span className="sq-coach sq-coach-left" role="status">{hint.bubble}</span>}
+        <button className={`sq-viewer-back ${backSpot ? 'sq-spot' : ''}`} onClick={onClose}><span className="sq-viewer-chev">‹</span> Назад</button>
+        {hint?.bubble && backSpot && <span className="sq-coach sq-coach-left" role="status">{hint.bubble}</span>}
         <span className="sq-viewer-title">{post?.title ?? ''}</span>
         <span className="sq-viewer-pad" />
       </div>
@@ -1238,13 +1247,13 @@ const CSS = `
      куда нажать. Размытая огромная тень = мягкий край затемнения. */
   .sq-spot {
     position: relative; z-index: 50;
-    box-shadow: 0 0 0 3px var(--sq-accent), 0 0 90px 200vmax oklch(0.12 0.01 55 / .72) !important;
+    box-shadow: 0 0 0 3px var(--sq-accent), 0 0 90px 200vmax oklch(0.1 0.01 55 / .82) !important;
     animation: sq-pulse 1.3s ease-in-out infinite;
   }
-  .sq-spot-flat { box-shadow: 0 0 0 2px var(--sq-accent), 0 0 90px 200vmax oklch(0.12 0.01 55 / .72) !important; }
+  .sq-spot-flat { box-shadow: 0 0 0 2px var(--sq-accent), 0 0 90px 200vmax oklch(0.1 0.01 55 / .82) !important; }
   @keyframes sq-pulse {
-    0%, 100% { box-shadow: 0 0 0 3px var(--sq-accent), 0 0 90px 200vmax oklch(0.12 0.01 55 / .72); }
-    50% { box-shadow: 0 0 0 6px var(--sq-accent), 0 0 90px 200vmax oklch(0.12 0.01 55 / .72); }
+    0%, 100% { box-shadow: 0 0 0 3px var(--sq-accent), 0 0 90px 200vmax oklch(0.1 0.01 55 / .82); }
+    50% { box-shadow: 0 0 0 6px var(--sq-accent), 0 0 90px 200vmax oklch(0.1 0.01 55 / .82); }
   }
   .sq-spot-flat { animation: none; }
   .sq-coach {
