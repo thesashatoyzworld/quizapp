@@ -12,7 +12,8 @@ import { STATUS_LABEL, type LeadStatus } from '@/content/lead-status';
 import { prisma } from '@/lib/prisma';
 import { parseWaitlistStart, WAITLIST_CONFIRM_TEXT } from '@/lib/waitlist-bot';
 import { parseRefParam, rememberReferral } from '@/lib/uniq/referral';
-import { parseZaletyRef, rememberZaletyReferral } from '@/lib/zalety/store';
+import { parseZaletyRef, rememberZaletyReferral, setZaletyNotify, ZALETY_CB_OFF, ZALETY_CB_ON } from '@/lib/zalety/store';
+import { logZ } from '@/lib/zalety/track';
 import { catchForumReply } from '@/lib/forum';
 import { getLeadMagnet, type LeadMagnet } from '@/lib/leadmagnets';
 import { CATALOG, getProductBySlug } from '@/lib/catalog';
@@ -442,6 +443,26 @@ export async function POST(request: NextRequest) {
         await answerCallbackQuery(cb.id);
         await optOut(cb.from.id);
         await sendBotMessage(cb.message.chat.id, OPT_OUT_REPLY, undefined, null);
+        return NextResponse.json({ ok: true });
+      }
+
+      // Залёты ниши: «Отписаться от рассылки» под понедельничным сообщением и «Вернуть» под ответом.
+      if ((data === ZALETY_CB_OFF || data === ZALETY_CB_ON) && cb.message) {
+        const on = data === ZALETY_CB_ON;
+        await setZaletyNotify(cb.from.id, on);
+        await logZ(cb.from.id, on ? 'notify_on' : 'notify_off', { where: 'bot' });
+        await answerCallbackQuery(cb.id, on ? 'Вернул' : 'Отписал');
+        await sendBotMessage(
+          cb.message.chat.id,
+          on
+            ? 'Вернул: по понедельникам снова пришлю залёты твоей ниши.'
+            : 'Больше не пишу про залёты. Они остаются в приложении, новые по понедельникам.',
+          { inline_keyboard: [
+            [{ text: 'Открыть залёты', web_app: { url: 'https://world.thesashatoyz.com/zalety' } }],
+            ...(on ? [] : [[{ text: 'Вернуть уведомления', callback_data: ZALETY_CB_ON }]]),
+          ] },
+          null,
+        );
         return NextResponse.json({ ok: true });
       }
 
