@@ -392,7 +392,10 @@ function SoobshchestvoInner() {
   const prevStep = useRef<number | null>(null);
   useEffect(() => {
     const st = onb?.step ?? null;
-    if (prevStep.current != null && st != null && st !== prevStep.current) window.scrollTo({ top: 0, behavior: 'smooth' });
+    // С задержкой: «назад» из ветки сам восстанавливает прокрутку и перебил бы нас.
+    if (prevStep.current != null && st != null && st !== prevStep.current) {
+      setTimeout(() => window.scrollTo({ top: 0, behavior: 'smooth' }), 400);
+    }
     prevStep.current = st;
   }, [onb?.step]);
 
