@@ -399,17 +399,17 @@ function SoobshchestvoInner() {
   const openCard = posts.find((p) => p.id === openId);
   const threadHint: ThreadHint | null = !onb || !openId ? null
     : openId === onb.introId && onb.step === 4
-      ? { text: 'Тебе ответили 🎉 Дальше такие ответы ищи в 🔔 наверху раздела. Нажми «Назад»: там следующий шаг.', spot: 'back', bubble: 'Нажми «Назад»' }
+      ? { text: '', spot: 'back', bubble: 'Тебе ответили 🎉 Такие ответы потом ищи в 🔔. Нажми «Назад», там следующий шаг' }
     : onb.step === 5 && openCard && openCard.author.id === me?.id
-      ? { text: 'Ветка создана ✅ Ответы на неё придут в 🔔. Следующий шаг: нажми «Назад» и загляни в ветки других участников.', spot: 'back', bubble: 'Нажми «Назад»', delay: 1500 }
+      ? { text: '', spot: 'back', bubble: 'Ветка создана ✅ Ответы придут в 🔔. Нажми «Назад» и загляни в чужие ветки', delay: 1500 }
     : onb.step === 3 && unread > 0
-      ? { text: 'Тебе ответили! Теперь найди, где живут ответы: нажми «Назад», потом 🔔.', spot: 'back', bubble: 'Нажми «Назад»', live: true }
+      ? { text: '', spot: 'back', bubble: 'Тебе ответили! Нажми «Назад», потом 🔔', live: true }
       : openId === onb.introId && onb.step === 2
-        ? { text: 'Напиши о себе по шаблону ниже и отправь.', prefill: INTRO_TEMPLATE, spot: 'input' }
+        ? { text: '', prefill: INTRO_TEMPLATE, spot: 'input', bubble: 'Заполни три строки о себе и отправь ↓' }
         : openId === onb.introId && onb.step === 3
-          ? { text: 'Отправлено! Ответ придёт через пару секунд, он появится здесь.', live: true }
+          ? { text: '', bubble: 'Отправлено! Ответ придёт через пару секунд, прямо сюда', live: true }
           : (onb.step === 5 || onb.step === 6) && openCard && openCard.author.id !== me?.id && openId !== onb.introId
-            ? { text: 'Ответь автору, даже коротко: как сделал бы сам или что сработало у тебя.', spot: 'input' }
+            ? { text: '', spot: 'input', bubble: 'Ответь автору, даже коротко: как сделал бы сам ↓' }
             : null;
   // Куда тыкать в ленте: 🔔, когда пришёл ответ, и первая чужая ветка на шаге 5.
   const spotBell = !openId && onb?.step === 3 && unread > 0 && tab !== 'notif';
@@ -1125,7 +1125,7 @@ function Thread({ id, me, cats, focusComment, hint, stepTag = '', onSent, onLoad
 
       <div className="sq-viewer-scroll" ref={scrollRef}>
         <div className="sq-viewer-inner">
-          {hint && <div className="sq-hint">👉 {hint.text}</div>}
+          {hint?.text && <div className="sq-hint">👉 {hint.text}</div>}
           {missing && <div className="sq-card sq-empty">Ветка удалена или ещё не загрузилась.</div>}
           {!post && !missing && <div className="sq-state"><div className="sq-spinner" /></div>}
           {post && (
@@ -1184,8 +1184,8 @@ function Thread({ id, me, cats, focusComment, hint, stepTag = '', onSent, onLoad
       </div>
 
       {post && (
-        <div className={`sq-reply ${hint?.spot === 'input' ? 'sq-spot sq-spot-flat' : ''}`}>
-          {hint?.spot === 'input' && <span className="sq-coach sq-coach-up sq-coach-left" role="status">{stepTag}{hint.bubble ?? 'Напиши здесь и отправь ↓'}</span>}
+        <div className={`sq-reply ${hint?.spot === 'input' ? 'sq-ring' : ''}`}>
+          {(hint?.spot === 'input' || (hint?.bubble && !hint.spot)) && <span className="sq-coach sq-coach-up sq-coach-left" role="status">{hint.spot === 'input' ? stepTag : ''}{hint.bubble ?? 'Напиши здесь и отправь ↓'}</span>}
           {replyTo && (
             <div className="sq-reply-to">
               <span>↩︎ Ответ <b>{replyTo.author.name}</b>{replyTo.body ? `: ${replyTo.body.slice(0, 60)}${replyTo.body.length > 60 ? '…' : ''}` : ''}</span>
@@ -1295,17 +1295,17 @@ const CSS = `
      куда нажать. Размытая огромная тень = мягкий край затемнения. */
   .sq-spot {
     position: relative; z-index: 50;
-    box-shadow: 0 0 0 3px var(--sq-accent), 0 0 90px 200vmax oklch(0.1 0.01 55 / .82) !important;
+    box-shadow: 0 0 0 3px var(--sq-accent), 0 0 90px 200vmax oklch(0.1 0.01 55 / .6) !important;
     animation: sq-pulse 1.3s ease-in-out infinite;
   }
-  .sq-spot-flat { box-shadow: 0 0 0 2px var(--sq-accent), 0 0 90px 200vmax oklch(0.1 0.01 55 / .82) !important; }
+  /* Только рамка, без затемнения: там, где надо читать вокруг (ветка, на которую отвечаешь). */
+  .sq-ring { position: relative; z-index: 50; box-shadow: 0 -2px 0 var(--sq-accent), 0 -10px 30px oklch(0.6 0.19 52 / .25) !important; }
   @keyframes sq-pulse {
-    0%, 100% { box-shadow: 0 0 0 3px var(--sq-accent), 0 0 90px 200vmax oklch(0.1 0.01 55 / .82); }
-    50% { box-shadow: 0 0 0 6px var(--sq-accent), 0 0 90px 200vmax oklch(0.1 0.01 55 / .82); }
+    0%, 100% { box-shadow: 0 0 0 3px var(--sq-accent), 0 0 90px 200vmax oklch(0.1 0.01 55 / .6); }
+    50% { box-shadow: 0 0 0 6px var(--sq-accent), 0 0 90px 200vmax oklch(0.1 0.01 55 / .6); }
   }
-  .sq-spot-flat { animation: none; }
   .sq-coach {
-    position: absolute; top: calc(100% + 10px); z-index: 60; white-space: nowrap; pointer-events: none;
+    position: absolute; top: calc(100% + 10px); z-index: 60; width: max-content; max-width: min(320px, calc(100vw - 32px)); white-space: normal; line-height: 1.35; pointer-events: none;
     background: var(--sq-text); color: var(--sq-bg); font-size: 13px; font-weight: 700;
     padding: 8px 12px; border-radius: 10px; box-shadow: 0 6px 20px oklch(0.16 0.015 55 / .25);
     animation: sq-bob 1.3s ease-in-out infinite;
