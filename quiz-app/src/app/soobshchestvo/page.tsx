@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { waitForTelegramWebApp } from '@/lib/telegram-ready';
 import { trackSection } from '@/lib/cabinet-track';
 import OpenInBrowser from '@/components/OpenInBrowser';
+import { DEMO, INTRO_TEMPLATE, demoApi } from './demo';
 
 // Сообщество — форум кабинета по образцу Skool. Каждый запрос — своя ветка,
 // обсуждение идёт комментариями под ней. Сервер: /api/cabinet/forum.
@@ -38,6 +39,8 @@ interface Comment {
   body: string; images: string[]; author: Author; likeCount: number; liked: boolean;
 }
 interface Me { id: string; isAdmin: boolean }
+/** Онбординг новичка: шаг 2..6 текущий, 7 — пройден. introId — закреп «Кто ты, воин?». */
+interface Onboarding { step: number; introId: string }
 interface Upload { key: string; id?: string; preview: string; failed?: boolean }
 
 type TgApp = {
@@ -68,6 +71,7 @@ const PLURAL: Record<string, string> = {
 let initDataRaw = '';
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  if (DEMO) return demoApi(path, init) as Promise<T>;
   const headers = new Headers(init?.headers);
   if (initDataRaw) headers.set('x-tg-init-data', initDataRaw);
   const res = await fetch(path, { ...init, headers, credentials: 'same-origin' });
@@ -315,6 +319,8 @@ function SoobshchestvoInner() {
   const [filter, setFilter] = useState<string>(ALL);
   const [tab, setTab] = useState<'feed' | 'leaders' | 'notif'>('feed');
   const [unread, setUnread] = useState(0);
+  const [onb, setOnb] = useState<Onboarding | null>(null);
+  const [composeSignal, setComposeSignal] = useState(0);
   const clearUnread = useCallback(() => setUnread(0), []);
   const [openId, setOpenId] = useState<string | null>(null);
   const [focusComment, setFocusComment] = useState<string | null>(null);
@@ -330,8 +336,10 @@ function SoobshchestvoInner() {
   const loadFeed = useCallback(async () => {
     const data = await api<{
       identified: boolean; allowed: boolean; soon?: boolean; tier?: number; me?: Me; categories?: Category[]; posts?: Card[]; unread?: number;
+      onboarding?: Onboarding | null;
     }>('/api/cabinet/forum');
     setUnread(data.unread ?? 0);
+    setOnb(data.onboarding ?? null);
     setTier(data.tier || 0);
     if (!data.identified) { setPhase('guest'); return null; }
     if (!data.allowed) { setPhase(data.soon ? 'soon' : 'locked'); return null; }
@@ -353,7 +361,7 @@ function SoobshchestvoInner() {
       try {
         const m = await loadFeed();
         if (stop) return;
-        if (m) trackSection('soobshchestvo', Number(m.id));
+        if (m && !DEMO) trackSection('soobshchestvo', Number(m.id));
         // Пришли по кнопке из бота: сразу открываем ветку (и комментарий).
         const qs = new URLSearchParams(window.location.search);
         const p = qs.get('post');
@@ -380,6 +388,24 @@ function SoobshchestvoInner() {
     url.searchParams.set('post', id); url.searchParams.delete('c');
     window.history.pushState({ post: id }, '', url);
   };
+  // Ждём автоответ на знакомство: подтягиваем ленту, чтобы загорелся 🔔.
+  useEffect(() => {
+    if (onb?.step !== 3 || unread > 0) return;
+    const t = setInterval(() => { loadFeed().catch(() => {}); }, 3000);
+    return () => clearInterval(t);
+  }, [onb?.step, unread, loadFeed]);
+
+  // Подсказка внутри ветки по шагу онбординга.
+  const openCard = posts.find((p) => p.id === openId);
+  const threadHint: ThreadHint | null = !onb || !openId ? null
+    : openId === onb.introId && onb.step === 2
+      ? { text: 'Напиши о себе по шаблону ниже и отправь.', prefill: INTRO_TEMPLATE }
+      : openId === onb.introId && onb.step === 3
+        ? { text: 'Готово! Ответ появится здесь, а наверху раздела загорится 🔔. Нажми «Назад» и загляни в 🔔.', live: true }
+        : (onb.step === 5 || onb.step === 6) && openCard && openCard.author.id !== me?.id && openId !== onb.introId
+          ? { text: 'Ответь автору, даже коротко: как сделал бы сам или что сработало у тебя.' }
+          : null;
+
   const closePost = useCallback(() => {
     setOpenId(null);
     const url = new URL(window.location.href);
@@ -465,6 +491,18 @@ function SoobshchestvoInner() {
         </div>
       )}
 
+      {DEMO && phase === 'ok' && (
+        <div className="sq-demo">Демо: ты новенький, ничего не сохраняется. Обнови страницу, чтобы начать заново.</div>
+      )}
+
+      {phase === 'ok' && me && onb && tab !== 'notif' && (
+        <OnboardingCard step={onb.step} unread={unread}
+          onIntro={() => { setTab('feed'); openPost(onb.introId); }}
+          onBell={() => setTab('notif')}
+          onCompose={() => { setTab('feed'); setComposeSignal((n) => n + 1); }}
+          onHide={() => setOnb(null)} />
+      )}
+
       {phase === 'ok' && me && (
         <div className="sq-tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'feed'} className={tab === 'feed' ? 'on' : ''} onClick={() => setTab('feed')}>Ветки</button>
@@ -486,7 +524,7 @@ function SoobshchestvoInner() {
 
       {phase === 'ok' && me && tab === 'feed' && (
         <>
-          <Composer me={me} cats={cats} onDone={async (id) => { await loadFeed(); openPost(id); }} />
+          <Composer me={me} cats={cats} openSignal={composeSignal} onDone={async (id) => { await loadFeed(); openPost(id); }} />
 
           <nav className="sq-filters" aria-label="Фильтр веток">
             {me.isAdmin && (
@@ -564,7 +602,8 @@ function SoobshchestvoInner() {
       )}
 
       {openId && me && (
-        <Thread id={openId} me={me} cats={cats} focusComment={focusComment}
+        <Thread id={openId} me={me} cats={cats} focusComment={focusComment} hint={threadHint}
+          onSent={() => { loadFeed().catch(() => {}); }}
           onClose={() => { if (window.history.state?.post) window.history.back(); else closePost(); }}
           onDeleted={() => { setOpenId(null); closePost(); }}
           onImage={(ids, i) => setLightbox({ ids, i })} onLink={openLink} />
@@ -667,6 +706,69 @@ function LeadersView({ me }: { me: Me }) {
   );
 }
 
+// ─── первые шаги ──────────────────────────────────────────────
+
+const ONB_STEPS = [
+  'Найти сообщество',
+  'Представиться в «Кто ты, воин?»',
+  'Получить ответ в 🔔',
+  'Задать свой вопрос веткой',
+  'Открыть ветку другого участника',
+  'Ответить другому участнику',
+];
+
+function OnboardingCard({ step, unread, onIntro, onBell, onCompose, onHide }: {
+  step: number; unread: number;
+  onIntro: () => void; onBell: () => void; onCompose: () => void; onHide: () => void;
+}) {
+  if (step >= 7) {
+    return (
+      <div className="sq-card sq-onb sq-onb-done">
+        <div className="sq-onb-title">Готово ✅</div>
+        <p className="sq-onb-text">Теперь ты знаешь, как здесь всё устроено: вопросы веткой, ответы в 🔔, помогаешь другим.</p>
+        <button className="sq-ghost" onClick={onHide}>Скрыть</button>
+      </div>
+    );
+  }
+  const action: Record<number, { text: string; btn?: string; on?: () => void }> = {
+    2: { text: 'Открой закреплённую ветку и напиши о себе в трёх строках.', btn: 'Открыть ветку', on: onIntro },
+    3: unread > 0
+      ? { text: 'Тебе ответили! Загляни в 🔔.', btn: 'Открыть 🔔', on: onBell }
+      : { text: 'Ответ придёт сюда, в 🔔. Через пару секунд загорится цифра.' },
+    4: { text: 'Есть вопрос по контенту? Создай под него свою ветку, так ответ не потеряется.', btn: 'Создать ветку', on: onCompose },
+    5: { text: 'Посмотри, о чём спрашивают другие. Открой любую ветку другого участника в ленте ниже.' },
+    6: { text: 'Ответь автору, даже коротко: как сделал бы сам или что сработало у тебя.' },
+  };
+  const a = action[step];
+  return (
+    <div className="sq-card sq-onb">
+      <div className="sq-onb-head">
+        <span className="sq-onb-title">Первые шаги</span>
+        <span className="sq-onb-count">{step - 1} из {ONB_STEPS.length}</span>
+      </div>
+      <div className="sq-bar"><span style={{ width: `${Math.round(((step - 1) / ONB_STEPS.length) * 100)}%` }} /></div>
+      <ol className="sq-onb-list">
+        {ONB_STEPS.map((label, i) => {
+          const n = i + 1;
+          const st = n < step ? 'done' : n === step ? 'now' : 'next';
+          return (
+            <li key={n} className={`sq-onb-step ${st}`}>
+              <span className="sq-onb-mark">{st === 'done' ? '✓' : n}</span>
+              <span className="sq-onb-label">{label}</span>
+            </li>
+          );
+        })}
+      </ol>
+      {a && (
+        <div className="sq-onb-now">
+          <p className="sq-onb-text">{a.text}</p>
+          {a.btn && <button className="sq-btn" onClick={a.on}>{a.btn}</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── уведомления ──────────────────────────────────────────────
 
 function NotifView({ onOpen, onRead }: { onOpen: (n: Notif) => void; onRead: () => void }) {
@@ -707,8 +809,15 @@ function NotifView({ onOpen, onRead }: { onOpen: (n: Notif) => void; onRead: () 
 
 // ─── новая ветка ──────────────────────────────────────────────
 
-function Composer({ me, cats, onDone }: { me: Me; cats: Category[]; onDone: (id: string) => void }) {
+function Composer({ me, cats, onDone, openSignal = 0 }: { me: Me; cats: Category[]; onDone: (id: string) => void; openSignal?: number }) {
   const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Онбординг просит создать ветку — раскрываем форму и подводим к ней.
+  useEffect(() => {
+    if (!openSignal) return;
+    setOpen(true);
+    requestAnimationFrame(() => rootRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  }, [openSignal]);
   // Чаще всего приходят с вопросом: категорию не спрашиваем, её можно сменить.
   const [category, setCategory] = useState('question');
   const [title, setTitle] = useState('');
@@ -749,7 +858,7 @@ function Composer({ me, cats, onDone }: { me: Me; cats: Category[]; onDone: (id:
   }
 
   return (
-    <div className="sq-card sq-compose">
+    <div className="sq-card sq-compose" ref={rootRef}>
       <div className="sq-compose-label">Что это?</div>
       <div className="sq-cat-row">
         {cats.filter((c) => !c.adminOnly || me.isAdmin).map((c) => (
@@ -781,8 +890,11 @@ function Composer({ me, cats, onDone }: { me: Me; cats: Category[]; onDone: (id:
 
 // ─── ветка целиком ────────────────────────────────────────────
 
-function Thread({ id, me, cats, focusComment, onClose, onDeleted, onImage, onLink }: {
+interface ThreadHint { text: string; prefill?: string; live?: boolean }
+
+function Thread({ id, me, cats, focusComment, hint, onSent, onClose, onDeleted, onImage, onLink }: {
   id: string; me: Me; cats: Category[]; focusComment: string | null;
+  hint?: ThreadHint | null; onSent?: () => void;
   onClose: () => void; onDeleted: () => void;
   onImage: (ids: string[], i: number) => void; onLink: (u: string) => void;
 }) {
@@ -806,6 +918,18 @@ function Thread({ id, me, cats, focusComment, onClose, onDeleted, onImage, onLin
   }, [id]);
 
   useEffect(() => { load().catch(() => setMissing(true)); }, [load]);
+
+  // Шаблон в поле ответа (знакомство) — один раз, пока человек сам ничего не набрал.
+  const prefill = hint?.prefill;
+  useEffect(() => { if (prefill) setText((t) => t || prefill); }, [prefill]);
+
+  // Ждём ответ (автоответ на знакомство) — перечитываем ветку.
+  const live = !!hint?.live;
+  useEffect(() => {
+    if (!live) return;
+    const t = setInterval(() => { load().catch(() => {}); }, 2500);
+    return () => clearInterval(t);
+  }, [live, load]);
 
   // Пришли по уведомлению — прокручиваем к нужному комментарию и подсвечиваем.
   useEffect(() => {
@@ -842,6 +966,7 @@ function Thread({ id, me, cats, focusComment, onClose, onDeleted, onImage, onLin
       if (!res.success) { setErr(res.error || 'Не отправилось'); return; }
       setText(''); setReplyTo(null); up.reset();
       await load();
+      onSent?.();
       requestAnimationFrame(() => {
         const el = res.id && document.getElementById(`c-${res.id}`);
         if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -898,6 +1023,7 @@ function Thread({ id, me, cats, focusComment, onClose, onDeleted, onImage, onLin
 
       <div className="sq-viewer-scroll" ref={scrollRef}>
         <div className="sq-viewer-inner">
+          {hint && <div className="sq-hint">👉 {hint.text}</div>}
           {missing && <div className="sq-card sq-empty">Ветка удалена или ещё не загрузилась.</div>}
           {!post && !missing && <div className="sq-state"><div className="sq-spinner" /></div>}
           {post && (
@@ -1035,6 +1161,32 @@ const CSS = `
     font-family: 'Archivo', system-ui, sans-serif !important; font-weight: 800; font-size: 14px;
   }
   .sq-tabs button.on { background: var(--sq-text); color: var(--sq-bg); }
+  .sq-demo {
+    font-size: 12.5px; font-weight: 600; color: var(--sq-warn); background: var(--sq-warn-soft);
+    border-radius: 12px; padding: 9px 12px; margin-bottom: 12px; line-height: 1.4;
+  }
+  .sq-onb { border-color: var(--sq-accent); }
+  .sq-onb-head { display: flex; align-items: baseline; justify-content: space-between; }
+  .sq-onb-title { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 18px; letter-spacing: -0.01em; }
+  .sq-onb-count { font-size: 12.5px; font-weight: 700; color: var(--sq-muted); }
+  .sq-onb .sq-bar { margin-top: 10px; }
+  .sq-onb-list { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+  .sq-onb-step { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+  .sq-onb-mark {
+    flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11.5px; font-weight: 800; background: var(--sq-bg); color: var(--sq-muted); border: 1px solid var(--sq-line);
+  }
+  .sq-onb-step.done .sq-onb-mark { background: var(--sq-ok-soft); color: var(--sq-ok); border-color: transparent; }
+  .sq-onb-step.done .sq-onb-label { color: var(--sq-muted); text-decoration: line-through; }
+  .sq-onb-step.now .sq-onb-mark { background: var(--sq-accent); color: #fff; border-color: transparent; }
+  .sq-onb-step.now .sq-onb-label { font-weight: 700; }
+  .sq-onb-step.next .sq-onb-label { color: var(--sq-muted); }
+  .sq-onb-now { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--sq-line); display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+  .sq-onb-text { margin: 0; font-size: 14px; line-height: 1.5; }
+  .sq-hint {
+    background: var(--sq-accent-soft); color: var(--sq-text); border-radius: 12px; padding: 10px 13px;
+    font-size: 13.5px; font-weight: 600; line-height: 1.45; margin-bottom: 12px;
+  }
   .sq-tabs .sq-tab-bell { flex: 0 0 64px; position: relative; }
   .sq-tab-n {
     position: absolute; top: 3px; right: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
