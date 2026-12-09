@@ -391,14 +391,16 @@ function SoobshchestvoInner() {
   };
   // Ждём автоответ на знакомство: подтягиваем ленту, чтобы загорелся 🔔.
   useEffect(() => {
-    if (onb?.step !== 3 || unread > 0) return;
+    if (onb?.step !== 3) return;
     const t = setInterval(() => { loadFeed().catch(() => {}); }, 3000);
     return () => clearInterval(t);
-  }, [onb?.step, unread, loadFeed]);
+  }, [onb?.step, loadFeed]);
 
   // Подсказка внутри ветки по шагу онбординга.
   const openCard = posts.find((p) => p.id === openId);
   const threadHint: ThreadHint | null = !onb || !openId ? null
+    : openId === onb.introId && onb.step === 4
+      ? { text: 'Тебе ответили 🎉 Дальше такие ответы ищи в 🔔 наверху раздела. Нажми «Назад»: там следующий шаг.', spot: 'back', bubble: 'Нажми «Назад»' }
     : onb.step === 3 && unread > 0
       ? { text: 'Тебе ответили! Теперь найди, где живут ответы: нажми «Назад», потом 🔔.', spot: 'back', bubble: 'Нажми «Назад»', live: true }
       : openId === onb.introId && onb.step === 2
@@ -410,6 +412,15 @@ function SoobshchestvoInner() {
             : null;
   // Куда тыкать в ленте: 🔔, когда пришёл ответ, и первая чужая ветка на шаге 5.
   const spotBell = !openId && onb?.step === 3 && unread > 0 && tab !== 'notif';
+  // Ответ увидели прямо в ветке — в ленте коротко показываем, где 🔔, без затемнения.
+  const [bellTip, setBellTip] = useState(false);
+  const step4 = onb?.step === 4;
+  useEffect(() => {
+    if (!step4) return;
+    const on = setTimeout(() => setBellTip(true), 0);
+    const off = setTimeout(() => setBellTip(false), 7000);
+    return () => { clearTimeout(on); clearTimeout(off); };
+  }, [step4]);
   const spotPostId = !openId && (onb?.step === 5 || onb?.step === 6)
     ? posts.find((p) => p.id !== onb.introId && p.author.id !== me?.id)?.id ?? null
     : null;
@@ -534,6 +545,7 @@ function SoobshchestvoInner() {
             🔔{unread > 0 && <span className="sq-tab-n">{unread > 99 ? '99+' : unread}</span>}
           </button>
           {spotBell && <span className="sq-coach sq-coach-right" role="status">Тебе ответили! Нажми 🔔</span>}
+          {!spotBell && bellTip && !openId && tab === 'feed' && <span className="sq-coach sq-coach-right" role="status">Здесь будут ответы тебе 🔔</span>}
         </div>
       )}
 
@@ -736,7 +748,7 @@ function LeadersView({ me }: { me: Me }) {
 const ONB_STEPS = [
   'Найти сообщество',
   'Представиться в «Кто ты, воин?»',
-  'Получить ответ в 🔔',
+  'Получить ответ',
   'Задать свой вопрос веткой',
   'Открыть ветку другого участника',
   'Ответить другому участнику',

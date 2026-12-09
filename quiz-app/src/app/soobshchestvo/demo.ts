@@ -89,9 +89,13 @@ function thread(id: string) {
   const p = state.posts.find((x) => x.id === id);
   if (!p) return { success: false };
   if (isOther(p) && state.steps.ownPost) state.steps.openedOther = true;
-  // Открыл ветку с ответом — уведомления по ней прочитаны. Кроме знакомства,
-  // пока человек не нашёл 🔔: этот шаг и учит, где живут ответы.
-  if (id !== INTRO_ID || state.steps.notifSeen) state.notifs.forEach((n) => { if (n.postId === id) n.read = true; });
+  // Открыл ветку с ответом — уведомления по ней прочитаны. Увидел ответ на
+  // знакомство прямо в ветке — шаг «получить ответ» пройден, гонять через 🔔 не надо.
+  const mine = state.notifs.filter((n) => n.postId === id);
+  if (mine.length) {
+    mine.forEach((n) => { n.read = true; });
+    if (id === INTRO_ID && state.steps.intro) state.steps.notifSeen = true;
+  }
   const cs = state.comments.filter((c) => c.postId === id);
   return {
     success: true, identified: true, allowed: true, me: { id: ME.id, isAdmin: false },
