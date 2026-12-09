@@ -22,16 +22,20 @@ interface Card {
   id: string; category: string; title: string; excerpt: string;
   images: string[]; imageCount: number; pinned: boolean; solved: boolean;
   commentCount: number; createdAt: string; lastActivityAt: string; waiting: boolean;
-  author: Author; repliers: Author[];
+  author: Author; repliers: Author[]; likeCount: number; liked: boolean;
+}
+interface Notif {
+  id: string; kind: 'comment' | 'reply' | 'like'; postId: string; commentId: string | null;
+  excerpt: string; read: boolean; createdAt: string; postTitle: string; actor: Author;
 }
 interface Post {
   id: string; category: string; title: string; body: string; images: string[];
   pinned: boolean; solved: boolean; createdAt: string; commentCount: number;
-  waiting: boolean; author: Author;
+  waiting: boolean; author: Author; likeCount: number; liked: boolean;
 }
 interface Comment {
   id: string; parentId: string | null; createdAt: string; deleted: boolean;
-  body: string; images: string[]; author: Author;
+  body: string; images: string[]; author: Author; likeCount: number; liked: boolean;
 }
 interface Me { id: string; isAdmin: boolean }
 interface Upload { key: string; id?: string; preview: string; failed?: boolean }
@@ -144,6 +148,39 @@ function Name({ a }: { a: Author }) {
       {a.name}
       {a.isAdmin && <span className="sq-admin">автор курса</span>}
     </span>
+  );
+}
+
+/** Лайк как в Skool: очко автору. Себе поставить нельзя — кнопка только счётчик. */
+function LikeButton({ kind, id, count, liked, own, onChange }: {
+  kind: 'post' | 'comment'; id: string; count: number; liked: boolean; own: boolean;
+  onChange?: (count: number, liked: boolean) => void;
+}) {
+  const [state, setState] = useState({ count, liked });
+  useEffect(() => { setState({ count, liked }); }, [count, liked]);
+  const [busy, setBusy] = useState(false);
+  async function toggle(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (own || busy) return;
+    const next = { count: state.count + (state.liked ? -1 : 1), liked: !state.liked };
+    setState(next); setBusy(true);
+    try {
+      const res = await api<{ success: boolean; count?: number; liked?: boolean }>('/api/cabinet/forum', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'like', kind, id, value: next.liked }),
+      });
+      if (res.success && res.count != null) {
+        setState({ count: res.count, liked: !!res.liked });
+        onChange?.(res.count, !!res.liked);
+      } else setState(state);
+    } catch { setState(state); } finally { setBusy(false); }
+  }
+  return (
+    <button type="button" className={`sq-like ${state.liked ? 'on' : ''} ${own ? 'own' : ''}`} onClick={toggle}
+      aria-pressed={state.liked} aria-label={own ? `Лайков: ${state.count}` : state.liked ? 'Убрать лайк' : 'Лайк'}
+      title={own ? 'Себе лайк не ставится' : undefined}>
+      👍{state.count > 0 && <span>{state.count}</span>}
+    </button>
   );
 }
 
@@ -263,7 +300,9 @@ function SoobshchestvoInner() {
   const [cats, setCats] = useState<Category[]>(FALLBACK_CATEGORIES);
   const [posts, setPosts] = useState<Card[]>([]);
   const [filter, setFilter] = useState<string>(ALL);
-  const [tab, setTab] = useState<'feed' | 'leaders'>('feed');
+  const [tab, setTab] = useState<'feed' | 'leaders' | 'notif'>('feed');
+  const [unread, setUnread] = useState(0);
+  const clearUnread = useCallback(() => setUnread(0), []);
   const [openId, setOpenId] = useState<string | null>(null);
   const [focusComment, setFocusComment] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ ids: string[]; i: number } | null>(null);
@@ -277,8 +316,9 @@ function SoobshchestvoInner() {
 
   const loadFeed = useCallback(async () => {
     const data = await api<{
-      identified: boolean; allowed: boolean; soon?: boolean; tier?: number; me?: Me; categories?: Category[]; posts?: Card[];
+      identified: boolean; allowed: boolean; soon?: boolean; tier?: number; me?: Me; categories?: Category[]; posts?: Card[]; unread?: number;
     }>('/api/cabinet/forum');
+    setUnread(data.unread ?? 0);
     setTier(data.tier || 0);
     if (!data.identified) { setPhase('guest'); return null; }
     if (!data.allowed) { setPhase(data.soon ? 'soon' : 'locked'); return null; }
@@ -305,6 +345,7 @@ function SoobshchestvoInner() {
         const qs = new URLSearchParams(window.location.search);
         const p = qs.get('post');
         if (m && p) { setOpenId(p); setFocusComment(qs.get('c')); }
+        else if (m && qs.get('tab') === 'notif') setTab('notif');
       } catch {
         if (!stop) setPhase('guest');
       }
@@ -415,10 +456,20 @@ function SoobshchestvoInner() {
         <div className="sq-tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'feed'} className={tab === 'feed' ? 'on' : ''} onClick={() => setTab('feed')}>Ветки</button>
           <button role="tab" aria-selected={tab === 'leaders'} className={tab === 'leaders' ? 'on' : ''} onClick={() => setTab('leaders')}>🏆 Рейтинг</button>
+          <button role="tab" aria-selected={tab === 'notif'} className={`sq-tab-bell ${tab === 'notif' ? 'on' : ''}`} onClick={() => setTab('notif')}
+            aria-label={`Уведомления${unread ? `, новых: ${unread}` : ''}`}>
+            🔔{unread > 0 && <span className="sq-tab-n">{unread > 99 ? '99+' : unread}</span>}
+          </button>
         </div>
       )}
 
       {phase === 'ok' && me && tab === 'leaders' && <LeadersView me={me} />}
+
+      {phase === 'ok' && me && tab === 'notif' && (
+        <NotifView onRead={clearUnread} onOpen={(n) => {
+          setTab('feed'); openPost(n.postId); if (n.commentId) setFocusComment(n.commentId);
+        }} />
+      )}
 
       {phase === 'ok' && me && tab === 'feed' && (
         <>
@@ -482,6 +533,7 @@ function SoobshchestvoInner() {
                   </div>
                 )}
                 <div className="sq-post-foot">
+                  <LikeButton kind="post" id={p.id} count={p.likeCount} liked={p.liked} own={mine} />
                   <span className="sq-count">
                     💬 {p.commentCount > 0 ? `${p.commentCount} ${plural(p.commentCount, 'ответ', 'ответа', 'ответов')}` : 'Ответить'}
                   </span>
@@ -556,7 +608,7 @@ function LeadersView({ me }: { me: Me }) {
             <div>
               <div className="sq-me-level">Уровень {mine.level}</div>
               <div className="sq-meta-line">
-                {mine.points} {plural(mine.points, 'сообщение', 'сообщения', 'сообщений')} всего
+                {mine.points} {plural(mine.points, 'очко', 'очка', 'очков')} всего
                 {mine.rankMonth ? ` · ${mine.rankMonth} место за 30 дней` : ''}
               </div>
             </div>
@@ -564,7 +616,7 @@ function LeadersView({ me }: { me: Me }) {
           <div className="sq-bar"><span style={{ width: `${Math.round(progress * 100)}%` }} /></div>
           <div className="sq-me-next">
             {mine.next != null
-              ? <>До уровня {mine.level + 1}: ещё {mine.next - mine.points} {plural(mine.next - mine.points, 'сообщение', 'сообщения', 'сообщений')}</>
+              ? <>До уровня {mine.level + 1}: ещё {mine.next - mine.points} {plural(mine.next - mine.points, 'лайк', 'лайка', 'лайков')}</>
               : 'Максимальный уровень 🔥'}
           </div>
         </div>
@@ -575,11 +627,11 @@ function LeadersView({ me }: { me: Me }) {
         <div className="sq-levels-row">
           {data.levels.map((t, i) => (
             <span key={i} className={`sq-level-cell ${mine && mine.level === i + 1 ? 'on' : ''}`}>
-              <b>{i + 1}</b><small>{t}+</small>
+              <b>{i + 1}</b><small>{t >= 1000 ? `${Math.round(t / 1000)}к` : t}+</small>
             </span>
           ))}
         </div>
-        <div className="sq-levels-note">Каждая ветка и каждый ответ = 1 сообщение.</div>
+        <div className="sq-levels-note">Лайк на твою ветку или ответ = 1 очко. Себе лайк не ставится.</div>
       </div>
 
       <nav className="sq-filters" aria-label="Период">
@@ -599,6 +651,42 @@ function LeadersView({ me }: { me: Me }) {
         ))}
       </div>
     </>
+  );
+}
+
+// ─── уведомления ──────────────────────────────────────────────
+
+function NotifView({ onOpen, onRead }: { onOpen: (n: Notif) => void; onRead: () => void }) {
+  const [items, setItems] = useState<Notif[] | null>(null);
+  const [err, setErr] = useState(false);
+  useEffect(() => {
+    api<{ success: boolean; items?: Notif[] }>('/api/cabinet/forum?view=notif')
+      .then((d) => { if (d.success) { setItems(d.items || []); onRead(); } else setErr(true); })
+      .catch(() => setErr(true));
+  }, [onRead]);
+
+  if (err) return <div className="sq-card sq-empty">Уведомления не загрузились, попробуй позже.</div>;
+  if (!items) return <div className="sq-state"><div className="sq-spinner" /></div>;
+  if (!items.length) return <div className="sq-card sq-empty">Пока пусто. Здесь будут ответы на твои ветки и комментарии и лайки.</div>;
+
+  const what = (n: Notif) => (n.kind === 'like'
+    ? (n.commentId ? 'лайкнул твой ответ в ветке' : 'лайкнул твою ветку')
+    : n.kind === 'reply' ? 'ответил на твой комментарий в ветке' : 'ответил в ветке');
+
+  return (
+    <div className="sq-card sq-notifs">
+      {items.map((n) => (
+        <button key={n.id} type="button" className={`sq-notif ${n.read ? '' : 'new'}`} onClick={() => onOpen(n)}>
+          <Avatar a={n.actor} size={36} badge={false} />
+          <span className="sq-notif-main">
+            <span className="sq-notif-text"><b>{n.actor.name}</b> {what(n)} «{n.postTitle}»</span>
+            {n.excerpt && n.kind !== 'like' && <span className="sq-notif-quote">{n.excerpt}</span>}
+            <span className="sq-meta-line">{n.kind === 'like' ? '👍 ' : '💬 '}{ago(n.createdAt)}</span>
+          </span>
+          {!n.read && <span className="sq-notif-dot" aria-label="новое" />}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -771,6 +859,7 @@ function Thread({ id, me, cats, focusComment, onClose, onDeleted, onImage, onLin
           </div>
           {!cm.deleted && (
             <div className="sq-cm-actions">
+              <LikeButton kind="comment" id={cm.id} count={cm.likeCount} liked={cm.liked} own={cm.author.id === me.id} />
               <button onClick={() => { setReplyTo(cm); areaRef.current?.focus(); }}>Ответить</button>
               {canModerate(cm.author) && (
                 <button onClick={async () => {
@@ -810,6 +899,9 @@ function Thread({ id, me, cats, focusComment, onClose, onDeleted, onImage, onLin
                 <h1 className="sq-full-title">{post.title}</h1>
                 {post.body && <div className="sq-full-body"><RichText text={post.body} onLink={onLink} /></div>}
                 <ImageGrid ids={post.images} onOpen={(i) => onImage(post.images, i)} />
+                <div className="sq-full-like">
+                  <LikeButton kind="post" id={post.id} count={post.likeCount} liked={post.liked} own={post.author.id === me.id} />
+                </div>
 
                 {canModerate(post.author) && (
                   <div className="sq-tools">
@@ -928,6 +1020,34 @@ const CSS = `
     font-family: 'Archivo', system-ui, sans-serif !important; font-weight: 800; font-size: 14px;
   }
   .sq-tabs button.on { background: var(--sq-text); color: var(--sq-bg); }
+  .sq-tabs .sq-tab-bell { flex: 0 0 64px; position: relative; }
+  .sq-tab-n {
+    position: absolute; top: 3px; right: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+    background: var(--sq-accent); color: #fff; font-size: 10.5px; line-height: 18px; font-weight: 800;
+  }
+  .sq-like {
+    display: inline-flex; align-items: center; gap: 5px; cursor: pointer; border: 1px solid var(--sq-line);
+    background: var(--sq-surface); color: var(--sq-muted); font-weight: 700; font-size: 12.5px;
+    padding: 4px 10px; border-radius: 999px; line-height: 1.2;
+  }
+  .sq-like:hover { border-color: var(--sq-accent); }
+  .sq-like.on { background: var(--sq-accent-soft); border-color: var(--sq-accent); color: var(--sq-accent); }
+  .sq-like.own { cursor: default; border-color: transparent; background: none; padding-left: 0; }
+  .sq-cm-actions .sq-like { padding: 2px 8px; font-size: 12px; }
+  .sq-cm-actions .sq-like.own { padding-left: 0; }
+  .sq-full-like { margin-top: 14px; }
+  .sq-notifs { padding: 6px; }
+  .sq-notif {
+    display: flex; width: 100%; gap: 11px; align-items: flex-start; text-align: left; cursor: pointer; border: none;
+    background: none; color: inherit; padding: 11px 10px; border-radius: 12px;
+  }
+  .sq-notif + .sq-notif { margin-top: 2px; }
+  .sq-notif.new { background: var(--sq-accent-soft); }
+  .sq-notif:hover { background: var(--sq-bg); }
+  .sq-notif-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .sq-notif-text { font-size: 14px; line-height: 1.4; }
+  .sq-notif-quote { font-size: 13px; color: var(--sq-muted); line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .sq-notif-dot { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: var(--sq-accent); margin-top: 6px; }
   .sq-me-head { display: flex; align-items: center; gap: 12px; }
   .sq-me-level { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 20px; letter-spacing: -0.02em; }
   .sq-bar { height: 8px; border-radius: 999px; background: var(--sq-line); margin-top: 14px; overflow: hidden; }

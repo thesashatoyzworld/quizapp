@@ -47,6 +47,34 @@ CREATE TABLE IF NOT EXISTS forum_member (
   updated_at  TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Лайки: очки рейтинга = полученные лайки.
+CREATE TABLE IF NOT EXISTS forum_like (
+  target_id  TEXT NOT NULL,
+  user_tg    BIGINT NOT NULL,
+  kind       TEXT NOT NULL,
+  post_id    TEXT NOT NULL,
+  author_tg  BIGINT NOT NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (target_id, user_tg)
+);
+CREATE INDEX IF NOT EXISTS forum_like_author_idx ON forum_like(author_tg);
+CREATE INDEX IF NOT EXISTS forum_like_post_idx ON forum_like(post_id);
+
+-- Уведомления в кабинете. В бот уходит только первое непрочитанное.
+CREATE TABLE IF NOT EXISTS forum_notification (
+  id         TEXT PRIMARY KEY,
+  user_tg    BIGINT NOT NULL,
+  kind       TEXT NOT NULL,
+  post_id    TEXT NOT NULL,
+  comment_id TEXT,
+  actor_tg   BIGINT NOT NULL,
+  excerpt    TEXT NOT NULL DEFAULT '',
+  pinged     BOOLEAN NOT NULL DEFAULT false,
+  read_at    TIMESTAMP(3),
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS forum_notification_user_idx ON forum_notification(user_tg, created_at);
+
 -- Аватарки из Телеграма (кэш на неделю). data NULL = фото нет.
 CREATE TABLE IF NOT EXISTS forum_avatar (
   telegram_id BIGINT PRIMARY KEY,

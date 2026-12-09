@@ -160,12 +160,13 @@ export async function ensureMember(telegramId: number) {
 export interface Author { id: string; name: string; username: string | null; isAdmin: boolean; level: number }
 
 // ─────────────────────────────────────────────────────────────
-// Рейтинг как в Skool: каждое сообщение (ветка или комментарий) = 1 очко,
-// очки дают уровень. Саша в рейтинге не участвует, у него уровня нет.
-// Порог уровня N = LEVELS[N-1] сообщений.
+// Рейтинг как в Skool: лайк на твою ветку или комментарий = 1 очко, очки
+// дают уровень (пороги те же, что в Skool). Свой лайк себе поставить нельзя.
+// Саша в рейтинге не участвует, у него уровня нет, но его лайк даёт очко.
+// Порог уровня N = LEVELS[N-1] очков.
 // ─────────────────────────────────────────────────────────────
 
-export const LEVELS = [0, 5, 15, 30, 60, 100, 200, 400, 800];
+export const LEVELS = [0, 5, 20, 65, 155, 515, 2015, 8015, 33015];
 
 export function levelOf(points: number): number {
   let level = 1;
@@ -173,28 +174,80 @@ export function levelOf(points: number): number {
   return level;
 }
 
-/** Сколько сообщений нужно для следующего уровня; null — уровень последний. */
+/** Сколько очков нужно для следующего уровня; null — уровень последний. */
 export function nextLevelAt(points: number): number | null {
   return LEVELS.find((t) => t > points) ?? null;
 }
 
-/** Очки по авторам: живые ветки + живые комментарии. since — только за период. */
+/** Очки по авторам = полученные лайки. since — только лайки за период. */
 export async function loadPoints(opts: { ids?: bigint[]; since?: Date } = {}): Promise<Map<string, number>> {
-  const where = {
-    deleted: false,
-    ...(opts.ids ? { authorTg: { in: opts.ids } } : {}),
-    ...(opts.since ? { createdAt: { gte: opts.since } } : {}),
-  };
-  const [posts, comments] = await Promise.all([
-    prisma.forumPost.groupBy({ by: ['authorTg'], where, _count: { _all: true } }),
-    prisma.forumComment.groupBy({ by: ['authorTg'], where, _count: { _all: true } }),
+  const rows = await prisma.forumLike.groupBy({
+    by: ['authorTg'],
+    where: {
+      ...(opts.ids ? { authorTg: { in: opts.ids } } : {}),
+      ...(opts.since ? { createdAt: { gte: opts.since } } : {}),
+    },
+    _count: { _all: true },
+  });
+  return new Map(rows.map((r) => [String(r.authorTg), r._count._all]));
+}
+
+/** Лайки на пачку веток/комментариев: сколько и стоит ли мой. */
+export async function loadLikes(targetIds: string[], me: number) {
+  const count = new Map<string, number>();
+  const mine = new Set<string>();
+  if (!targetIds.length) return { count, mine };
+  const [byTarget, my] = await Promise.all([
+    prisma.forumLike.groupBy({ by: ['targetId'], where: { targetId: { in: targetIds } }, _count: { _all: true } }),
+    prisma.forumLike.findMany({ where: { targetId: { in: targetIds }, userTg: BigInt(me) }, select: { targetId: true } }),
   ]);
-  const map = new Map<string, number>();
-  for (const r of [...posts, ...comments]) {
-    const k = String(r.authorTg);
-    map.set(k, (map.get(k) ?? 0) + r._count._all);
+  for (const r of byTarget) count.set(r.targetId, r._count._all);
+  for (const r of my) mine.add(r.targetId);
+  return { count, mine };
+}
+
+/**
+ * Лайк / снять лайк. Себе нельзя. Первый лайк от человека на эту вещь
+ * кладёт автору уведомление в кабинет (в бот лайки не уходят никогда).
+ */
+export async function toggleLike(opts: { kind: unknown; id: string; me: number; value: boolean }):
+  Promise<{ ok: true; count: number; liked: boolean } | { ok: false; error: string }> {
+  const { id, me, value } = opts;
+  const meTg = BigInt(me);
+  let target: { postId: string; authorTg: bigint; kind: 'post' | 'comment'; text: string } | null = null;
+  if (opts.kind === 'post') {
+    const p = await prisma.forumPost.findFirst({ where: { id, deleted: false } });
+    if (p) target = { postId: p.id, authorTg: p.authorTg, kind: 'post', text: p.title };
+  } else if (opts.kind === 'comment') {
+    const c = await prisma.forumComment.findFirst({ where: { id, deleted: false } });
+    if (c) target = { postId: c.postId, authorTg: c.authorTg, kind: 'comment', text: c.body };
   }
-  return map;
+  if (!target) return { ok: false, error: 'Не найдено' };
+  if (target.authorTg === meTg) return { ok: false, error: 'Себе лайк не ставится' };
+
+  if (value) {
+    const created = await prisma.forumLike.createMany({
+      data: [{ targetId: id, userTg: meTg, kind: target.kind, postId: target.postId, authorTg: target.authorTg }],
+      skipDuplicates: true,
+    });
+    if (created.count) {
+      const seen = await prisma.forumNotification.findFirst({
+        where: { userTg: target.authorTg, kind: 'like', actorTg: meTg, postId: target.postId, commentId: target.kind === 'comment' ? id : null },
+      });
+      if (!seen) {
+        await prisma.forumNotification.create({
+          data: {
+            userTg: target.authorTg, kind: 'like', postId: target.postId,
+            commentId: target.kind === 'comment' ? id : null, actorTg: meTg, excerpt: excerpt(target.text, 120),
+          },
+        });
+      }
+    }
+  } else {
+    await prisma.forumLike.deleteMany({ where: { targetId: id, userTg: meTg } });
+  }
+  const count = await prisma.forumLike.count({ where: { targetId: id } });
+  return { ok: true, count, liked: value };
 }
 
 /** Авторы пачкой: одна выборка на всю ленту. */
@@ -370,6 +423,8 @@ export async function catchForumReply(msg: {
   }
 
   const id = await addComment({ postId: thread.postId, parentId: thread.commentId, me, text, images });
+  // Ответил из бота — значит, ветку видел: уведомления по ней прочитаны.
+  if (id) await markRead(me, thread.postId);
   if (id) await sendDm(msg.chat.id, '✅ Ответ в ветке', openButton(thread.postId, id));
   else await say('Ветку удалили, ответ не ушёл.');
   return true;
@@ -421,6 +476,79 @@ export async function notifyNewPost(post: { id: string; title: string; body: str
   await notifyAdmin(text, { alsoWork: ALSO_WORK, disableLinkPreview: true, replyMarkup: openButton(post.id) });
 }
 
+// ─────────────────────────────────────────────────────────────
+// Уведомления в кабинете. Каждое событие ложится строкой в forum_notification
+// (вкладка «Уведомления» в сообществе). В бот пишем, только если у человека
+// нет непрочитанного уведомления, о котором уже написали за последние сутки:
+// ответили 10 раз подряд — в бот придёт одно сообщение, остальное ждёт в
+// кабинете. Открыл ветку или вкладку — прочитано, следующее снова придёт в бот.
+// ─────────────────────────────────────────────────────────────
+
+const PING_QUIET_MS = 24 * 3600_000;
+
+function notifButtons(postId: string, commentId?: string) {
+  return {
+    inline_keyboard: [
+      [{ text: '💬 Открыть ветку', web_app: { url: `${PAGE_URL}?post=${postId}${commentId ? `&c=${commentId}` : ''}` } }],
+      [{ text: '🔔 Все уведомления', web_app: { url: `${PAGE_URL}?tab=notif` } }],
+    ],
+  };
+}
+
+/** Записать уведомление и, если можно, написать в бот. */
+async function deliver(opts: {
+  userTg: number; kind: 'comment' | 'reply'; postId: string; commentId: string;
+  actorTg: number; excerpt: string; text: string;
+}) {
+  const userTg = BigInt(opts.userTg);
+  const row = await prisma.forumNotification.create({
+    data: {
+      userTg, kind: opts.kind, postId: opts.postId, commentId: opts.commentId,
+      actorTg: BigInt(opts.actorTg), excerpt: opts.excerpt,
+    },
+  });
+  const quiet = await prisma.forumNotification.count({
+    where: { userTg, readAt: null, pinged: true, createdAt: { gte: new Date(Date.now() - PING_QUIET_MS) } },
+  });
+  if (quiet > 0) return;
+  const more = await prisma.forumNotification.count({ where: { userTg, readAt: null, id: { not: row.id } } });
+  const tail = (more > 0 ? `\n\n🔔 И ещё ${more} в уведомлениях кабинета.` : '')
+    + '\n\n<i>Ответь на это сообщение, и ответ уйдёт в ветку. Пока не заглянешь в ветку или уведомления, следующие ответы буду собирать в кабинете, без сообщений сюда.</i>';
+  await sendDm(opts.userTg, opts.text + tail, notifButtons(opts.postId, opts.commentId));
+  await prisma.forumNotification.update({ where: { id: row.id }, data: { pinged: true } });
+}
+
+/** Прочитано: всё или только по одной ветке. */
+export async function markRead(userTg: number, postId?: string) {
+  await prisma.forumNotification.updateMany({
+    where: { userTg: BigInt(userTg), readAt: null, ...(postId ? { postId } : {}) },
+    data: { readAt: new Date() },
+  });
+}
+
+export async function unreadCount(userTg: number) {
+  return prisma.forumNotification.count({ where: { userTg: BigInt(userTg), readAt: null } });
+}
+
+/** Последние уведомления человека для вкладки. */
+export async function loadNotifications(userTg: number) {
+  const rows = await prisma.forumNotification.findMany({
+    where: { userTg: BigInt(userTg) }, orderBy: { createdAt: 'desc' }, take: 60,
+  });
+  const posts = rows.length
+    ? await prisma.forumPost.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.postId))] } }, select: { id: true, title: true, deleted: true } })
+    : [];
+  const authors = await loadAuthors(rows.map((r) => r.actorTg));
+  return rows
+    .filter((r) => posts.some((p) => p.id === r.postId && !p.deleted))
+    .map((r) => ({
+      id: r.id, kind: r.kind, postId: r.postId, commentId: r.commentId, excerpt: r.excerpt,
+      read: !!r.readAt, createdAt: r.createdAt,
+      postTitle: posts.find((p) => p.id === r.postId)?.title ?? '',
+      actor: authors.get(String(r.actorTg)),
+    }));
+}
+
 /**
  * Кому сообщить о новом комментарии: автору ветки, автору комментария, на
  * который ответили, и Саше, если написал не он. Сам комментатор — никому.
@@ -435,30 +563,35 @@ export async function notifyComment(opts: {
 }) {
   const { post, commentId, body, commenterTg, commenterName, parentAuthorTg } = opts;
   const commenterIsAdmin = FORUM_ADMINS.has(commenterTg);
-  const markup = openButton(post.id, commentId);
   const quote = esc(excerpt(body));
+  const short = excerpt(body, 160);
+  const base = { postId: post.id, commentId, actorTg: commenterTg, excerpt: short };
   const jobs: Promise<unknown>[] = [];
   const sent = new Set<number>([commenterTg]);
 
   const authorTg = Number(post.authorTg);
   if (!sent.has(authorTg) && !FORUM_ADMINS.has(authorTg)) {
     sent.add(authorTg);
-    jobs.push(sendDm(authorTg,
-      `💬 <b>${esc(commenterName)}</b> ответил в твоей ветке «${esc(post.title)}»:\n\n${quote}${REPLY_HINT}`, markup));
+    jobs.push(deliver({ ...base, userTg: authorTg, kind: 'comment',
+      text: `💬 <b>${esc(commenterName)}</b> ответил в твоей ветке «${esc(post.title)}»:\n\n${quote}` }));
   }
   if (parentAuthorTg) {
     const p = Number(parentAuthorTg);
     if (!sent.has(p) && !FORUM_ADMINS.has(p)) {
       sent.add(p);
-      jobs.push(sendDm(p,
-        `↩️ <b>${esc(commenterName)}</b> ответил на твой комментарий в ветке «${esc(post.title)}»:\n\n${quote}${REPLY_HINT}`, markup));
+      jobs.push(deliver({ ...base, userTg: p, kind: 'reply',
+        text: `↩️ <b>${esc(commenterName)}</b> ответил на твой комментарий в ветке «${esc(post.title)}»:\n\n${quote}` }));
     }
   }
+  // Саше (личный и рабочий, кроме тех, кто сейчас играет ученика) — по тем же
+  // правилам, только когда пишет не он сам.
   if (!commenterIsAdmin) {
-    jobs.push(notifyAdmin(
-      `💬 <b>${esc(commenterName)}</b> в ветке «${esc(post.title)}»:\n\n${quote}${REPLY_HINT}`,
-      { alsoWork: ALSO_WORK, disableLinkPreview: true, replyMarkup: markup },
-    ));
+    for (const admin of FORUM_ADMINS) {
+      if (sent.has(admin) || (admin === 6013902004 && !ALSO_WORK)) continue;
+      sent.add(admin);
+      jobs.push(deliver({ ...base, userTg: admin, kind: 'comment',
+        text: `💬 <b>${esc(commenterName)}</b> в ветке «${esc(post.title)}»:\n\n${quote}` }));
+    }
   }
-  await Promise.all(jobs);
+  await Promise.all(jobs.map((j) => j.catch((e) => console.error('[forum] notify failed', e))));
 }
