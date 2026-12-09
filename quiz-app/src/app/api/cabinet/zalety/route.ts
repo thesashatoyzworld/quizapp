@@ -6,7 +6,7 @@ import { uniqPaid, UNIQ_ADMINS } from '@/lib/uniq/access';
 import { logZ, UI_EVENTS } from '@/lib/zalety/track';
 import { sendBotMessage } from '@/lib/telegram';
 import {
-  countOpen, creditZaletyFriend, FREE_PICKS, getChoice, latestWeek, listNiches, picksFor, saveChoice, weeksFor,
+  countOpen, creditZaletyFriend, setZaletyNotify, FREE_PICKS, getChoice, latestWeek, listNiches, picksFor, saveChoice, weeksFor,
   zaletyRefStats, ZaletyError,
 } from '@/lib/zalety/store';
 
@@ -125,7 +125,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const body = (await request.json().catch(() => ({}))) as { niche?: unknown; sub?: unknown; custom?: unknown; ev?: unknown; offer?: unknown; meta?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { niche?: unknown; sub?: unknown; custom?: unknown; ev?: unknown; offer?: unknown; meta?: unknown; notify?: unknown };
 
   // UI events from the page: {ev, meta}. Only the signed identity is checked, not the channel:
   // the subscribe screen itself must be counted. Unknown events are dropped.
@@ -140,6 +140,13 @@ export async function POST(request: NextRequest) {
 
   const v = await gate(request);
   if (v instanceof NextResponse) return v;
+
+  // 09.12 the Monday message on/off (the switch under the feed)
+  if (typeof body.notify === 'boolean') {
+    await setZaletyNotify(v.id, body.notify);
+    await logZ(v.id, body.notify ? 'notify_on' : 'notify_off', { where: 'app' });
+    return NextResponse.json(await view(v, request.nextUrl.searchParams), { headers: { 'Cache-Control': 'no-store' } });
+  }
 
   const niche = typeof body.niche === 'string' && body.niche ? body.niche : null;
   const sub = typeof body.sub === 'string' && body.sub ? body.sub : null;

@@ -20,7 +20,7 @@ const ALL_SUBS = 'all';
 type Offer = 'potok' | '360';
 type Ref = { link: string; invited: number; credited: number };
 type Data = {
-  niches: Niche[]; choice: { niche: string | null; sub: string | null; custom: string | null; nextChange: string | null } | null;
+  niches: Niche[]; choice: { niche: string | null; sub: string | null; custom: string | null; nextChange: string | null; notify?: boolean } | null;
   view: string | null; week: string | null; weeks: string[]; picks: Pick[];
   more: number; paid: boolean; unlocked?: boolean; all: boolean; bonus?: number; base?: number; member: boolean; channel: string | null; ref: Ref | null; offer: Offer | null;
 };
@@ -580,7 +580,7 @@ function ZaletyInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function save(body: { niche?: string; sub?: string; custom?: string }) {
+  async function save(body: { niche?: string; sub?: string; custom?: string; notify?: boolean }) {
     setBusy(true); setMsg(null);
     try {
       const res = await fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify(body) });
@@ -818,6 +818,15 @@ function ZaletyInner() {
               {data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined}
                 onMore={() => { haptic(tgRef.current, 'light'); track('pick_open', { pos: p.pos, code: p.code }); feedY.current = window.scrollY; setPickCode(p.code); setView('pick'); window.scrollTo({ top: 0 }); }} />)}
             </PickCarousel>
+          )}
+          {data.choice && (
+            <div className="zl-week">
+              <span>{data.choice.notify === false ? 'Уведомления в бот выключены' : 'Новые пришлю в бот в понедельник'}</span>
+              <button type="button" className="zl-link" disabled={busy}
+                onClick={() => void save({ notify: data.choice?.notify === false })}>
+                {data.choice.notify === false ? 'включить' : 'отписаться'}
+              </button>
+            </div>
           )}
           {!data.member && data.more > 0 && (
             <SubCard more={data.more} open={Math.min(data.more, (data.base ?? 3) - data.picks.length)} onSubscribe={() => {

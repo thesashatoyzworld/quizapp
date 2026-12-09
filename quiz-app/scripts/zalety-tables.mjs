@@ -71,6 +71,8 @@ CREATE INDEX IF NOT EXISTS zalety_referrals_referrer ON zalety_referrals (referr
 ALTER TABLE zalety_niches ADD COLUMN IF NOT EXISTS subs JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE zalety_picks ADD COLUMN IF NOT EXISTS sub TEXT;
 ALTER TABLE zalety_choice ADD COLUMN IF NOT EXISTS sub TEXT;
+-- 09.12 unsubscribe from the Monday message (button under it or the switch in /zalety); null = subscribed.
+ALTER TABLE zalety_choice ADD COLUMN IF NOT EXISTS notify_off_at TIMESTAMP(3);
 -- 02.12 the card shows «о чём», the breakdown inside: first seconds, 3 steps, the reel's text.
 ALTER TABLE zalety_picks ADD COLUMN IF NOT EXISTS about TEXT;
 ALTER TABLE zalety_picks ADD COLUMN IF NOT EXISTS hook TEXT;
