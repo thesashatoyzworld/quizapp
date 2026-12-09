@@ -388,17 +388,6 @@ function SoobshchestvoInner() {
     url.searchParams.set('post', id); url.searchParams.delete('c');
     window.history.pushState({ post: id }, '', url);
   };
-  // Шаг онбординга сменился — поднимаем к карточке, чтобы было видно, что дальше.
-  const prevStep = useRef<number | null>(null);
-  useEffect(() => {
-    const st = onb?.step ?? null;
-    // С задержкой: «назад» из ветки сам восстанавливает прокрутку и перебил бы нас.
-    if (prevStep.current != null && st != null && st !== prevStep.current) {
-      setTimeout(() => window.scrollTo({ top: 0, behavior: 'smooth' }), 400);
-    }
-    prevStep.current = st;
-  }, [onb?.step]);
-
   // Ждём автоответ на знакомство: подтягиваем ленту, чтобы загорелся 🔔.
   useEffect(() => {
     if (onb?.step !== 3 || unread > 0) return;
@@ -417,20 +406,30 @@ function SoobshchestvoInner() {
           ? { text: 'Ответь автору, даже коротко: как сделал бы сам или что сработало у тебя.' }
           : null;
 
+  // Пока идёт онбординг, после выхода из ветки поднимаем к карточке шагов:
+  // там следующее задание. С задержкой, чтобы перебить восстановление прокрутки.
+  const onbRef = useRef(onb);
+  useEffect(() => { onbRef.current = onb; }, [onb]);
+  const toCard = useCallback(() => {
+    if (!onbRef.current) return;
+    setTimeout(() => window.scrollTo({ top: 0, behavior: 'smooth' }), 350);
+  }, []);
+
   const closePost = useCallback(() => {
     setOpenId(null);
+    toCard();
     const url = new URL(window.location.href);
     if (url.searchParams.has('post')) {
       url.searchParams.delete('post'); url.searchParams.delete('c');
       window.history.replaceState(null, '', url);
     }
     loadFeed().catch(() => {});
-  }, [loadFeed]);
+  }, [loadFeed, toCard]);
   useEffect(() => {
-    const onPop = () => { if (!new URLSearchParams(window.location.search).get('post')) setOpenId(null); };
+    const onPop = () => { if (!new URLSearchParams(window.location.search).get('post')) { setOpenId(null); toCard(); } };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [toCard]);
 
   // Кнопка «назад» Телеграма в шапке мини-аппа.
   useEffect(() => {
