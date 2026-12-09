@@ -1320,7 +1320,7 @@ const CSS = `
   .sq-coach-up { top: auto; bottom: calc(100% + 12px); }
   .sq-coach-up::before { top: auto; bottom: -6px; }
   .sq-reply { position: relative; }
-  .sq-reply > .sq-coach-left { left: max(8px, calc(50% - 302px)); margin: 0; }
+  .sq-reply > .sq-coach-left { left: max(8px, calc(50% - 302px)); margin: 0; max-width: min(320px, calc(100vw - 32px)); }
   .sq-notif.sq-spot { overflow: visible; }
   @keyframes sq-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(3px); } }
   .sq-notif-tip { padding: 8px 10px 2px; }
@@ -1330,7 +1330,7 @@ const CSS = `
     font-size: 12.5px; font-weight: 700; padding: 8px 12px; border-radius: 999px;
   }
   .sq-toast {
-    position: fixed; z-index: 1300; left: 50%; top: max(70px, calc(env(safe-area-inset-top) + 60px)); transform: translateX(-50%);
+    position: fixed; z-index: 1300; left: 50%; top: 40vh; transform: translateX(-50%);
     background: var(--sq-ok); color: #fff; font-weight: 800; font-size: 14px; padding: 10px 16px; border-radius: 999px;
     box-shadow: 0 8px 24px oklch(0.16 0.015 55 / .3); animation: sq-fade .2s ease; white-space: nowrap;
   }
