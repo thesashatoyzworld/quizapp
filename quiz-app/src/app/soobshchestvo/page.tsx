@@ -413,6 +413,22 @@ function SoobshchestvoInner() {
             : null;
   // Куда тыкать в ленте: 🔔, когда пришёл ответ, и первая чужая ветка на шаге 5.
   const spotBell = !openId && onb?.step === 3 && unread > 0 && tab !== 'notif';
+  // «Шаг N из 6» в каждой подсказке: видно, сколько осталось.
+  const stepTag = onb && onb.step < 7 ? `Шаг ${onb.step} из ${ONB_STEPS.length} · ` : '';
+
+  // Шаг пройден — короткое подтверждение поверх всего.
+  const [toast, setToast] = useState<string | null>(null);
+  const lastStep = useRef<number | null>(null);
+  useEffect(() => {
+    const st = onb?.step ?? null;
+    const prev = lastStep.current;
+    lastStep.current = st;
+    if (prev == null || st == null || st <= prev) return;
+    const msg = st >= 7 ? '🎉 Все шаги пройдены!' : `✅ Шаг ${prev} из ${ONB_STEPS.length} пройден`;
+    const on = setTimeout(() => setToast(msg), 0);
+    const off = setTimeout(() => setToast(null), 2400);
+    return () => { clearTimeout(on); clearTimeout(off); };
+  }, [onb?.step]);
   // Ответ увидели прямо в ветке — в ленте коротко показываем, где 🔔, без затемнения.
   const [bellTip, setBellTip] = useState(false);
   const step4 = onb?.step === 4;
@@ -547,7 +563,7 @@ function SoobshchestvoInner() {
             aria-label={`Уведомления${unread ? `, новых: ${unread}` : ''}`}>
             🔔{unread > 0 && <span className="sq-tab-n">{unread > 99 ? '99+' : unread}</span>}
           </button>
-          {spotBell && <span className="sq-coach sq-coach-right" role="status">Тебе ответили! Нажми 🔔</span>}
+          {spotBell && <span className="sq-coach sq-coach-right" role="status">{stepTag}Тебе ответили! Нажми 🔔</span>}
           {!spotBell && bellTip && !openId && tab === 'feed' && <span className="sq-coach sq-coach-right" role="status">Здесь будут ответы тебе 🔔</span>}
         </div>
       )}
@@ -555,14 +571,14 @@ function SoobshchestvoInner() {
       {GAME && phase === 'ok' && me && tab === 'leaders' && <LeadersView me={me} />}
 
       {phase === 'ok' && me && tab === 'notif' && (
-        <NotifView onRead={clearUnread} spot={onb?.step === 3} onOpen={(n) => {
+        <NotifView onRead={clearUnread} spot={onb?.step === 3} stepTag={stepTag} onOpen={(n) => {
           setTab('feed'); openPost(n.postId); if (n.commentId) setFocusComment(n.commentId);
         }} />
       )}
 
       {phase === 'ok' && me && tab === 'feed' && (
         <>
-          <Composer me={me} cats={cats} spot={onb?.step === 4 && composerOpen} spotClosed={!openId && onb?.step === 4 && !composerOpen}
+          <Composer me={me} cats={cats} stepTag={stepTag} spot={onb?.step === 4 && composerOpen} spotClosed={!openId && onb?.step === 4 && !composerOpen}
             onOpenChange={setComposerOpen} onDone={async (id) => { await loadFeed(); openPost(id); }} />
 
           <nav className="sq-filters" aria-label="Фильтр веток">
@@ -597,7 +613,7 @@ function SoobshchestvoInner() {
               <article key={p.id} className={`sq-card sq-post ${p.pinned ? 'sq-pinned' : ''} ${p.id === spotPostId ? 'sq-spot' : ''}`}
                 onClick={() => openPost(p.id)} role="button" tabIndex={0}
                 onKeyDown={(e) => { if (e.key === 'Enter') openPost(p.id); }}>
-                {p.id === spotPostId && <div className="sq-spot-label">{spotPostLabel}</div>}
+                {p.id === spotPostId && <div className="sq-spot-label">{stepTag}{spotPostLabel}</div>}
                 {p.pinned && <div className="sq-pin-label">📌 Закреплено</div>}
                 <div className="sq-post-head">
                   <Avatar a={p.author} />
@@ -642,7 +658,7 @@ function SoobshchestvoInner() {
       )}
 
       {openId && me && (
-        <Thread id={openId} me={me} cats={cats} focusComment={focusComment} hint={threadHint}
+        <Thread id={openId} me={me} cats={cats} focusComment={focusComment} hint={threadHint} stepTag={stepTag}
           onSent={() => { loadFeed().catch(() => {}); }}
           onClose={() => { if (window.history.state?.post) window.history.back(); else closePost(); }}
           onDeleted={() => { setOpenId(null); closePost(); }}
@@ -660,6 +676,13 @@ function SoobshchestvoInner() {
           <button className="sq-lb-x" onClick={() => setLightbox(null)} aria-label="Закрыть">×</button>
         </div>
       )}
+
+      {phase === 'ok' && onb && onb.step < 7 && !openId && (
+        <button type="button" className="sq-skip" onClick={() => {
+          if (confirm('Пропустить первые шаги? Подсказки больше не покажем.')) setOnb(null);
+        }}>Пропустить обучение</button>
+      )}
+      {toast && <div className="sq-toast" role="status">{toast}</div>}
 
       <style>{CSS}</style>
     </main>
@@ -811,7 +834,7 @@ function OnboardingCard({ step, unread, onHide }: { step: number; unread: number
 
 // ─── уведомления ──────────────────────────────────────────────
 
-function NotifView({ onOpen, onRead, spot = false }: { onOpen: (n: Notif) => void; onRead: () => void; spot?: boolean }) {
+function NotifView({ onOpen, onRead, spot = false, stepTag = '' }: { onOpen: (n: Notif) => void; onRead: () => void; spot?: boolean; stepTag?: string }) {
   const [items, setItems] = useState<Notif[] | null>(null);
   const [err, setErr] = useState(false);
   useEffect(() => {
@@ -834,7 +857,7 @@ function NotifView({ onOpen, onRead, spot = false }: { onOpen: (n: Notif) => voi
     <div className="sq-card sq-notifs">
       {list.map((n, i) => (
         <button key={n.id} type="button" className={`sq-notif ${n.read ? '' : 'new'} ${spot && i === 0 ? 'sq-spot' : ''}`} onClick={() => onOpen(n)}>
-          {spot && i === 0 && <span className="sq-coach sq-coach-up sq-coach-left">Здесь живут ответы. Нажми 👇</span>}
+          {spot && i === 0 && <span className="sq-coach sq-coach-up sq-coach-left">{stepTag}Здесь живут ответы. Нажми 👇</span>}
           <Avatar a={n.actor} size={36} badge={false} />
           <span className="sq-notif-main">
             <span className="sq-notif-text"><b>{n.actor.name}</b>: {what(n)} «{n.postTitle}»</span>
@@ -850,12 +873,12 @@ function NotifView({ onOpen, onRead, spot = false }: { onOpen: (n: Notif) => voi
 
 // ─── новая ветка ──────────────────────────────────────────────
 
-function Composer({ me, cats, onDone, openSignal = 0, spot = false, spotClosed = false, onOpenChange }: {
+function Composer({ me, cats, onDone, openSignal = 0, spot = false, spotClosed = false, onOpenChange, stepTag = '' }: {
   me: Me; cats: Category[]; onDone: (id: string) => void; openSignal?: number;
   /** онбординг: подсветить раскрытую форму */
   spot?: boolean; onOpenChange?: (open: boolean) => void;
   /** онбординг: подсветить свёрнутую кнопку «Создать ветку» */
-  spotClosed?: boolean;
+  spotClosed?: boolean; stepTag?: string;
 }) {
   const [open, setOpenState] = useState(false);
   const setOpen = useCallback((v: boolean) => { setOpenState(v); onOpenChange?.(v); }, [onOpenChange]);
@@ -909,7 +932,7 @@ function Composer({ me, cats, onDone, openSignal = 0, spot = false, spotClosed =
   if (!open) {
     return (
       <button className={`sq-card sq-compose-closed ${spotClosed ? 'sq-spot' : ''}`} onClick={() => setOpen(true)}>
-        {spotClosed && <span className="sq-coach sq-coach-up sq-coach-left">Нажми, чтобы создать ветку 👇</span>}
+        {spotClosed && <span className="sq-coach sq-coach-up sq-coach-left">{stepTag}Нажми, чтобы создать ветку 👇</span>}
         <Avatar a={meAuthor} />
         <span className="sq-compose-ph">Создать ветку: вопрос, работа, победа…</span>
       </button>
@@ -952,9 +975,9 @@ function Composer({ me, cats, onDone, openSignal = 0, spot = false, spotClosed =
 /** Подсказка в ветке. spot — что подсветить: кнопку «Назад» или поле ответа. */
 interface ThreadHint { text: string; prefill?: string; live?: boolean; spot?: 'back' | 'input'; bubble?: string; delay?: number }
 
-function Thread({ id, me, cats, focusComment, hint, onSent, onClose, onDeleted, onImage, onLink }: {
+function Thread({ id, me, cats, focusComment, hint, stepTag = '', onSent, onClose, onDeleted, onImage, onLink }: {
   id: string; me: Me; cats: Category[]; focusComment: string | null;
-  hint?: ThreadHint | null; onSent?: () => void;
+  hint?: ThreadHint | null; stepTag?: string; onSent?: () => void;
   onClose: () => void; onDeleted: () => void;
   onImage: (ids: string[], i: number) => void; onLink: (u: string) => void;
 }) {
@@ -1101,7 +1124,7 @@ function Thread({ id, me, cats, focusComment, hint, onSent, onClose, onDeleted, 
     <div className="sq-viewer" role="dialog" aria-modal="true" aria-label={post?.title || 'Ветка'}>
       <div className="sq-viewer-bar">
         <button className={`sq-viewer-back ${backSpot ? 'sq-spot' : ''}`} onClick={onClose}><span className="sq-viewer-chev">‹</span> Назад</button>
-        {hint?.bubble && backSpot && <span className="sq-coach sq-coach-left" role="status">{hint.bubble}</span>}
+        {hint?.bubble && backSpot && <span className="sq-coach sq-coach-left" role="status">{stepTag}{hint.bubble}</span>}
         <span className="sq-viewer-title">{post?.title ?? ''}</span>
         <span className="sq-viewer-pad" />
       </div>
@@ -1168,7 +1191,7 @@ function Thread({ id, me, cats, focusComment, hint, onSent, onClose, onDeleted, 
 
       {post && (
         <div className={`sq-reply ${hint?.spot === 'input' ? 'sq-spot sq-spot-flat' : ''}`}>
-          {hint?.spot === 'input' && <span className="sq-coach sq-coach-up sq-coach-left" role="status">{hint.bubble ?? 'Напиши здесь и отправь ↓'}</span>}
+          {hint?.spot === 'input' && <span className="sq-coach sq-coach-up sq-coach-left" role="status">{stepTag}{hint.bubble ?? 'Напиши здесь и отправь ↓'}</span>}
           {replyTo && (
             <div className="sq-reply-to">
               <span>↩︎ Ответ <b>{replyTo.author.name}</b>{replyTo.body ? `: ${replyTo.body.slice(0, 60)}${replyTo.body.length > 60 ? '…' : ''}` : ''}</span>
@@ -1307,6 +1330,16 @@ const CSS = `
   .sq-notif.sq-spot { overflow: visible; }
   @keyframes sq-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(3px); } }
   .sq-notif-tip { padding: 8px 10px 2px; }
+  .sq-skip {
+    position: fixed; z-index: 1200; right: 12px; top: max(12px, env(safe-area-inset-top));
+    cursor: pointer; border: 1px solid oklch(1 0 0 / .35); background: oklch(0.16 0.015 55 / .85); color: #fff;
+    font-size: 12.5px; font-weight: 700; padding: 8px 12px; border-radius: 999px;
+  }
+  .sq-toast {
+    position: fixed; z-index: 1300; left: 50%; top: max(70px, calc(env(safe-area-inset-top) + 60px)); transform: translateX(-50%);
+    background: var(--sq-ok); color: #fff; font-weight: 800; font-size: 14px; padding: 10px 16px; border-radius: 999px;
+    box-shadow: 0 8px 24px oklch(0.16 0.015 55 / .3); animation: sq-fade .2s ease; white-space: nowrap;
+  }
   .sq-spot-label { font-size: 12.5px; font-weight: 800; color: var(--sq-accent); margin-bottom: 10px; }
   .sq-tabs { position: relative; }
   .sq-viewer-bar { position: relative; }
