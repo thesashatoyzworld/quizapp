@@ -18,6 +18,8 @@ export interface Material {
   id: string;
   kind: Kind;
   title: string;
+  /** название под замком: у созвонов в названии цитаты участников, их не показываем */
+  lockedTitle: string;
   note: string;
   parts: PartKey[];
   /** куда вести: путь кабинета или полный адрес библиотеки воркшопов */
@@ -93,6 +95,7 @@ export function catalog(): Material[] {
       id,
       kind: KIND[e.section] ?? 'урок',
       title: shortTitle(e),
+      lockedTitle: s ? 'Групповой созвон' : shortTitle(e),
       note: s
         ? `Созвон ${ruDate(s.date)} · ${s.tags.slice(0, 3).join(', ')}`
         : e.note.replace(/\s+/g, ' ').trim(),
@@ -107,7 +110,7 @@ export function catalog(): Material[] {
   }
 
   const potokAccess = map.find((e) => e.section === 'potok')?.access ?? [];
-  const apps: Omit<Material, 'kind' | 'parts' | 'section' | 'slug'>[] = [
+  const apps: Omit<Material, 'kind' | 'parts' | 'section' | 'slug' | 'lockedTitle'>[] = [
     {
       id: 'app:/optimizator', title: 'Оптимизатор рилсов', href: '/optimizator',
       note: 'Вставляешь текст рилса до съёмки: есть ли спрос, досмотрят ли, 3 главные правки.',
@@ -137,7 +140,7 @@ export function catalog(): Material[] {
     },
   ];
   for (const a of apps) {
-    out.push({ ...a, kind: 'приложение', parts: MATERIAL_PARTS[a.id] ?? ['kontent'], section: 'app', slug: a.href });
+    out.push({ ...a, lockedTitle: a.title, kind: 'приложение', parts: MATERIAL_PARTS[a.id] ?? ['kontent'], section: 'app', slug: a.href });
   }
 
   // Порядок курса: раздел, затем порядок внутри карты (созвоны там новые сверху).
@@ -269,7 +272,11 @@ export interface Hit {
   snippets: { t?: string; text: string }[];
 }
 
-export function search(q: string, limit = 10): Hit[] {
+/**
+ * canSee: открыт ли материал смотрящему. Закрытый находим только по названию
+ * под замком и подписи, без расшифровки и заголовков блоков.
+ */
+export function search(q: string, limit = 10, canSee: (m: Material) => boolean = () => true): Hit[] {
   const groups = queryStems(q);
   if (groups.length === 0) return [];
   const neg = negations(q);
@@ -288,9 +295,10 @@ export function search(q: string, limit = 10): Hit[] {
 
   const out: Hit[] = [];
   for (const m of catalog()) {
-    const inTitle = hits(words(m.title), groups);
-    const inMeta = hits(words(m.meta), groups);
-    const text = best.get(m.id);
+    const open = canSee(m);
+    const inTitle = hits(words(open ? m.title : m.lockedTitle), groups);
+    const inMeta = hits(words(open ? m.meta : m.note), groups);
+    const text = open ? best.get(m.id) : undefined;
     if (!inTitle.size && !inMeta.size && !text) continue;
 
     // Лучший кусок решает, остальное добавляет понемногу: слово в названии
@@ -300,7 +308,7 @@ export function search(q: string, limit = 10): Hit[] {
       (text?.score ?? 0)
       + inTitle.size * 1.5
       + [...inMeta].filter((i) => !inTitle.has(i)).length * 0.75
-      + (hasPhrase(`${m.title} ${m.meta}`, neg) ? 1 : 0)
+      + (hasPhrase(open ? `${m.title} ${m.meta}` : `${m.lockedTitle} ${m.note}`, neg) ? 1 : 0)
       + Math.min(text?.count ?? 0, 10) * 0.08;
 
     const snippets = (text?.list ?? [])

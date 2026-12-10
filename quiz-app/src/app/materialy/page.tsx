@@ -67,6 +67,9 @@ function MaterialyInner() {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<Item[] | null>(null);
   const [searching, setSearching] = useState(false);
+  // Подписанный initData Mini App: сервер верит только ему или сессии-cookie.
+  const initData = useRef('');
+  const authHeaders = () => (initData.current ? { 'x-tg-init-data': initData.current } : undefined);
 
   useEffect(() => {
     const isDemo = new URLSearchParams(window.location.search).get('demo') === '1';
@@ -77,12 +80,12 @@ function MaterialyInner() {
       if (stop) return;
       if (tg) { try { tg.ready(); tg.expand(); } catch { /* noop */ } }
       const id = tg?.initDataUnsafe?.user?.id ?? null;
+      initData.current = typeof tg?.initData === 'string' ? tg.initData : '';
       setTgId(id);
       try {
         const qs = new URLSearchParams();
-        if (id) qs.set('telegramId', String(id));
         if (isDemo) qs.set('demo', '1');
-        const res = await fetch(`/api/cabinet/materialy${qs.toString() ? `?${qs}` : ''}`);
+        const res = await fetch(`/api/cabinet/materialy${qs.toString() ? `?${qs}` : ''}`, { headers: authHeaders() });
         const data = await res.json();
         if (stop) return;
         if (!data.identified) { setState('guest'); return; }
@@ -108,12 +111,15 @@ function MaterialyInner() {
     const t = setTimeout(async () => {
       try {
         const qs = new URLSearchParams({ q: query });
-        if (tgId) qs.set('telegramId', String(tgId));
         if (demo) qs.set('demo', '1');
-        const res = await fetch(`/api/cabinet/materialy?${qs}`, { signal: ctrl.signal });
+        const res = await fetch(`/api/cabinet/materialy?${qs}`, { signal: ctrl.signal, headers: authHeaders() });
         const data = await res.json();
         setResults(data.results || []);
-      } catch { /* aborted */ }
+      } catch {
+        // Отменённый запрос молчит: следующий уже в пути.
+        if (ctrl.signal.aborted) return;
+        setResults([]);
+      }
       setSearching(false);
     }, 300);
     return () => { clearTimeout(t); ctrl.abort(); };
