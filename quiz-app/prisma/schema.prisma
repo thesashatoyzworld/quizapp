@@ -478,6 +478,8 @@ model RoadmapStep {
   status   String  @default("todo") // done | partial | blocked | todo
   /** чем подтверждается: дата, цифра, ссылка */
   evidence String?
+  /** one of the 8 parts of the 360 method (golova, produkt, ...); null = classified by title. Added by scripts/materialy-roadmap-part.mjs */
+  part     String?
 
   visibility String   @default("internal")
   updatedAt  DateTime @updatedAt @map("updated_at")
@@ -505,6 +507,8 @@ model RoadmapTask {
   /** материал к задаче: воркшоп, разбор, запись созвона — чтобы не искать самому */
   linkUrl   String? @map("link_url")
   linkLabel String? @map("link_label")
+  /** one of the 8 parts of the 360 method; null = classified by title. Added by scripts/materialy-roadmap-part.mjs */
+  part      String?
 
   visibility String   @default("internal")
   createdAt  DateTime @default(now()) @map("created_at")
