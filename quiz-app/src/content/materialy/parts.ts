@@ -84,22 +84,22 @@ export const MATERIAL_PARTS: Record<string, PartKey[]> = {
   'formula:kb-3-8-optimizaciya': ['kontent'],
   'formula:kb-3-9-bibliya-kontenta': ['kontent'],
   'formula:kb-3-10-cheklist': ['kontent'],
-  'formula:troubleshooting': ['kontent', 'golova'],
+  'formula:troubleshooting': ['kontent'], // мало просмотров, подписок, лайков: всё про ролики
 
   // ── воркшопы ──
   'workshops:soldout': ['produkt', 'prodazhi'],
   'workshops:cash-magnity': ['voronka'],
   'workshops:zayavki': ['voronka', 'prodazhi'],
-  'workshops:unikalnyy-format': ['produkt', 'pozicionirovanie'],
+  'workshops:unikalnyy-format': ['kontent', 'pozicionirovanie'], // формат роликов, чтобы выделиться в ленте
   'workshops:prodayushchiy-kontent': ['kontent', 'voronka'],
   'workshops:prodayushchiy-kontent-2': ['kontent', 'voronka'],
   'workshops:prodayushchiy-kontent-3': ['kontent', 'pozicionirovanie'],
   'workshops:kontent-plan': ['kontent'],
   'workshops:kontent-chuzhimi-rukami': ['masshtab', 'kontent'],
   'workshops:vashi-10-pokupateley': ['prodazhi', 'voronka'],
-  'workshops:metod-mani-meykera': ['produkt', 'prodazhi'], // деньги из того, что уже есть
+  'workshops:metod-mani-meykera': ['voronka', 'prodazhi', 'produkt'], // 5 баз: контент → канал → диалоги → услуга
   'workshops:formula-content': ['kontent'],
-  'workshops:vot-eto-leto': ['prodazhi', 'produkt'], // сезонный запуск
+  'workshops:vot-eto-leto': ['prodazhi', 'voronka'], // тёплая база, диалоги, промо-кампания
   'workshops:ssat-nelzya-prodavat': ['golova', 'prodazhi'], // страх продавать
 
   // ── разборы ──
@@ -115,7 +115,7 @@ export const MATERIAL_PARTS: Record<string, PartKey[]> = {
   'sozvony:2026-11-30': ['kontent'],
   'sozvony:2026-11-23': ['voronka', 'kontent'], // вебинар и база, проверка темы
   'sozvony:2026-11-16': ['produkt', 'kontent'], // рекуррент и календарь продуктов
-  'sozvony:2026-11-09': ['golova', 'kontent'], // расписание, долина отчаяния
+  'sozvony:2026-11-09': ['kontent', 'golova', 'masshtab'], // расписание, долина отчаяния, «дорогой ремесленник»
   'sozvony:2026-11-02-2': ['produkt', 'kontent'],
   'sozvony:2026-11-02': ['golova'],
   'sozvony:2026-10-26-2': ['kontent', 'produkt'],
@@ -123,7 +123,7 @@ export const MATERIAL_PARTS: Record<string, PartKey[]> = {
   'sozvony:2026-10-19-2': ['kontent', 'pozicionirovanie'],
   'sozvony:2026-10-19': ['golova', 'kontent'],
   'sozvony:2026-10-13-2': ['pozicionirovanie', 'golova'],
-  'sozvony:2026-10-13': ['golova', 'prodazhi'], // перфекционизм + запуск
+  'sozvony:2026-10-13': ['golova', 'kontent', 'prodazhi'], // перфекционизм, выложенный ролик, запуск
   'sozvony:2026-10-05-2': ['prodazhi', 'voronka'],
   'sozvony:2026-10-05': ['produkt'],
   'sozvony:2026-09-28-2': ['golova', 'kontent'],
@@ -133,7 +133,7 @@ export const MATERIAL_PARTS: Record<string, PartKey[]> = {
   'sozvony:2026-09-14': ['kontent'],
   'sozvony:2026-09-07': ['pozicionirovanie', 'golova'],
   'sozvony:2026-08-31': ['kontent', 'prodazhi'],
-  'sozvony:2026-08-24': ['kontent'],
+  'sozvony:2026-08-24': ['kontent', 'pozicionirovanie'], // смысл и упаковка, вера, сегмент
   'sozvony:2026-08-17': ['prodazhi', 'produkt'],
   'sozvony:2026-08-10': ['prodazhi'],
   'sozvony:2026-08-03': ['produkt', 'prodazhi'],
