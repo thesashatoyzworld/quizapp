@@ -175,7 +175,9 @@ function buildArgs(src, dst, p, info) {
   if (p.line) {
     const box = { right: `x=${w - 1}:y=0:w=1:h=${h}`, left: `x=0:y=0:w=1:h=${h}`,
       top: `x=0:y=0:w=${w}:h=1`, bottom: `x=0:y=${h - 1}:w=${w}:h=1` }[p.side];
-    vf.push(`drawbox=${box}:color=${p.line}@1:t=fill`);
+    // Низкая прозрачность: метка должна слегка менять пиксели для антидубля,
+    // а не быть видимой полосой на фоне чёрного паддинга по краю кадра.
+    vf.push(`drawbox=${box}:color=${p.line}@0.1:t=fill`);
   }
   const fpsNum = pyRound(fps * 1000) + p.fps_k;
   vf.push(
