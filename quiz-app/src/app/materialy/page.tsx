@@ -28,8 +28,9 @@ interface Item {
 interface Need { hasRoadmap: boolean; step: string; parts: PartKey[]; ids: string[] }
 
 const BOT_URL = 'https://t.me/testtoyzbot';
-/** Сколько карточек одного вида показываем в части до «Показать ещё». */
-const FOLD = 5;
+/** Сколько карточек одного вида показываем в части до «Показать ещё»: во «Мне нужно» меньше. */
+const FOLD_ALL = 5;
+const FOLD_NEED = 3;
 
 const KIND_ORDER = ['урок', 'промпт', 'приложение', 'воркшоп', 'разбор', 'созвон'];
 const KIND_GROUP: Record<string, string> = {
@@ -182,6 +183,7 @@ function MaterialyInner() {
     const rest = list.filter((it) => !linked.includes(it));
     const expanded = !collapsible || openParts.has(partKey);
     const num = PARTS.indexOf(part) + 1;
+    const fold = tab === 'need' ? FOLD_NEED : FOLD_ALL;
     return (
       <section className="mt-part">
         <button type="button" className="mt-part-head" aria-expanded={expanded}
@@ -201,14 +203,14 @@ function MaterialyInner() {
               const group = rest.filter((it) => it.kind === kind);
               if (!group.length) return null;
               const key = `${partKey}:${kind}`;
-              const shown = unfolded.has(key) ? group : group.slice(0, FOLD);
+              const shown = unfolded.has(key) ? group : group.slice(0, fold);
               return (
                 <div className="mt-group" key={kind}>
                   <div className="mt-subhead">{KIND_GROUP[kind]}</div>
                   {shown.map((it) => <Card it={it} key={it.id} />)}
-                  {group.length > FOLD && (
+                  {group.length > fold && (
                     <button type="button" className="mt-more" onClick={() => toggle(unfolded, key, setUnfolded)}>
-                      {unfolded.has(key) ? 'Свернуть' : `Показать ещё ${group.length - FOLD}`}
+                      {unfolded.has(key) ? 'Свернуть' : `Показать ещё ${group.length - fold}`}
                     </button>
                   )}
                 </div>
@@ -419,7 +421,10 @@ function MaterialyInner() {
         }
         .mt-mat-row { display: flex; align-items: flex-start; gap: 10px; }
         .mt-mat-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-        .mt-mat-title { font-weight: 700; font-size: 14.5px; line-height: 1.3; overflow-wrap: anywhere; }
+        .mt-mat-title {
+          font-weight: 700; font-size: 14.5px; line-height: 1.3; overflow-wrap: anywhere;
+          display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+        }
         .mt-mat-note {
           color: var(--mt-muted); font-size: 12.5px; line-height: 1.4;
           display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
