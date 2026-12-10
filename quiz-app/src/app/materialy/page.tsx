@@ -1,0 +1,457 @@
+'use client';
+
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { waitForTelegramWebApp } from '@/lib/telegram-ready';
+import { trackSection, trackMaterial } from '@/lib/cabinet-track';
+import { PARTS, type PartKey } from '@/content/materialy/parts';
+
+// Раздел «Материалы»: все материалы кабинета в одном месте, разложенные по
+// 8 частям метода 360 (те же, что в интервью и на карте). Вкладка «Мне нужно»
+// берёт части текущей ступени и открытых задач карты, поиск ищет своими
+// словами по расшифровкам. Список и поиск приходят с сервера
+// (/api/cabinet/materialy): приватных текстов в клиентском бандле нет.
+
+interface Item {
+  id: string;
+  kind: string;
+  title: string;
+  note: string;
+  parts: PartKey[];
+  href: string;
+  section: string;
+  slug: string;
+  locked: boolean;
+  lockedNote: string;
+  snippets?: { t?: string; text: string }[];
+}
+
+interface Need { hasRoadmap: boolean; step: string; parts: PartKey[]; ids: string[] }
+
+const BOT_URL = 'https://t.me/testtoyzbot';
+/** Сколько карточек одного вида показываем в части до «Показать ещё». */
+const FOLD = 5;
+
+const KIND_ORDER = ['урок', 'промпт', 'приложение', 'воркшоп', 'разбор', 'созвон'];
+const KIND_GROUP: Record<string, string> = {
+  'урок': 'Уроки', 'промпт': 'Промпты', 'приложение': 'Приложения',
+  'воркшоп': 'Воркшопы', 'разбор': 'Разборы', 'созвон': 'Групповые созвоны',
+};
+
+function TelegramLoginButton() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || el.childElementCount > 0) return;
+    const s = document.createElement('script');
+    s.src = 'https://telegram.org/js/telegram-widget.js?22';
+    s.async = true;
+    s.setAttribute('data-telegram-login', 'testtoyzbot');
+    s.setAttribute('data-size', 'large');
+    s.setAttribute('data-radius', '10');
+    s.setAttribute('data-auth-url', 'https://world.thesashatoyz.com/api/cabinet/auth-telegram');
+    el.appendChild(s);
+  }, []);
+  return <div ref={ref} className="mt-tg-login" />;
+}
+
+function MaterialyInner() {
+  const [state, setState] = useState<'load' | 'guest' | 'ok'>('load');
+  const [items, setItems] = useState<Item[]>([]);
+  const [need, setNeed] = useState<Need>({ hasRoadmap: false, step: '', parts: [], ids: [] });
+  const [tgId, setTgId] = useState<number | null>(null);
+  const [demo, setDemo] = useState(false);
+  const [tab, setTab] = useState<'need' | 'all'>('need');
+  const [openParts, setOpenParts] = useState<Set<PartKey>>(new Set());
+  const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
+  const [q, setQ] = useState('');
+  const [results, setResults] = useState<Item[] | null>(null);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    const isDemo = new URLSearchParams(window.location.search).get('demo') === '1';
+    setDemo(isDemo);
+    let stop = false;
+    (async () => {
+      const tg = await waitForTelegramWebApp();
+      if (stop) return;
+      if (tg) { try { tg.ready(); tg.expand(); } catch { /* noop */ } }
+      const id = tg?.initDataUnsafe?.user?.id ?? null;
+      setTgId(id);
+      try {
+        const qs = new URLSearchParams();
+        if (id) qs.set('telegramId', String(id));
+        if (isDemo) qs.set('demo', '1');
+        const res = await fetch(`/api/cabinet/materialy${qs.toString() ? `?${qs}` : ''}`);
+        const data = await res.json();
+        if (stop) return;
+        if (!data.identified) { setState('guest'); return; }
+        setItems(data.items || []);
+        const n: Need = data.need;
+        setNeed(n);
+        if (!n.hasRoadmap) setTab('all');
+        setState('ok');
+        trackSection('materialy', id);
+      } catch {
+        if (!stop) setState('guest');
+      }
+    })();
+    return () => { stop = true; };
+  }, []);
+
+  // Поиск: ждём паузу в наборе, старый ответ не перетирает новый.
+  useEffect(() => {
+    const query = q.trim();
+    if (query.length < 3) { setResults(null); setSearching(false); return; }
+    setSearching(true);
+    const ctrl = new AbortController();
+    const t = setTimeout(async () => {
+      try {
+        const qs = new URLSearchParams({ q: query });
+        if (tgId) qs.set('telegramId', String(tgId));
+        if (demo) qs.set('demo', '1');
+        const res = await fetch(`/api/cabinet/materialy?${qs}`, { signal: ctrl.signal });
+        const data = await res.json();
+        setResults(data.results || []);
+      } catch { /* aborted */ }
+      setSearching(false);
+    }, 300);
+    return () => { clearTimeout(t); ctrl.abort(); };
+  }, [q, tgId, demo]);
+
+  // «Мне нужно»: части по карте плюс части материалов, на которые карта ссылается.
+  const needParts = useMemo(() => {
+    const set = new Set<PartKey>(need.parts);
+    for (const it of items) if (need.ids.includes(it.id)) set.add(it.parts[0]);
+    return PARTS.filter((p) => set.has(p.key));
+  }, [need, items]);
+
+  function open(it: Item) {
+    if (it.locked || !it.href) return;
+    trackMaterial('materialy', it.id, it.title, tgId);
+    // Библиотека воркшопов живёт на своём домене и опознаёт по ?tg=; её открываем
+    // в полном браузере, как в /dostup. Разделы кабинета — обычной навигацией.
+    if (it.href.startsWith('http')) {
+      const url = tgId ? `${it.href}${it.href.includes('?') ? '&' : '?'}tg=${tgId}` : it.href;
+      const tgApp = (window as unknown as { Telegram?: { WebApp?: { openLink?: (u: string) => void } } }).Telegram?.WebApp;
+      if (tgApp?.openLink) tgApp.openLink(url);
+      else window.open(url, '_blank', 'noopener');
+      return;
+    }
+    window.location.href = it.href;
+  }
+
+  function toggle<T>(set: Set<T>, key: T, setter: (s: Set<T>) => void) {
+    const next = new Set(set);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    setter(next);
+  }
+
+  function Card({ it, fromMap }: { it: Item; fromMap?: boolean }) {
+    return (
+      <button type="button" className={`mt-mat${it.locked ? ' mt-mat-locked' : ''}`} onClick={() => open(it)}
+        disabled={it.locked} aria-label={it.locked ? `${it.title}, закрыто` : it.title}>
+        <span className="mt-mat-top">
+          <span className="mt-kind">{it.kind}</span>
+          {fromMap && <span className="mt-frommap">в твоей карте</span>}
+        </span>
+        <span className="mt-mat-row">
+          <span className="mt-mat-body">
+            <span className="mt-mat-title">{it.title}</span>
+            <span className="mt-mat-note">{it.locked ? it.lockedNote : it.note}</span>
+          </span>
+          <span className="mt-mat-arr" aria-hidden>{it.locked ? '\u{1F512}' : '›'}</span>
+        </span>
+        {!!it.snippets?.length && (
+          <span className="mt-snips">
+            {it.snippets.map((s, i) => (
+              <span className="mt-snip" key={i}>
+                {s.t && <span className="mt-time">{s.t}</span>}
+                {s.text}
+              </span>
+            ))}
+          </span>
+        )}
+      </button>
+    );
+  }
+
+  function PartBlock({ partKey, collapsible }: { partKey: PartKey; collapsible: boolean }) {
+    const part = PARTS.find((p) => p.key === partKey)!;
+    const list = items.filter((it) => it.parts.includes(partKey));
+    const linked = tab === 'need' ? list.filter((it) => need.ids.includes(it.id)) : [];
+    const rest = list.filter((it) => !linked.includes(it));
+    const expanded = !collapsible || openParts.has(partKey);
+    const num = PARTS.indexOf(part) + 1;
+    return (
+      <section className="mt-part">
+        <button type="button" className="mt-part-head" aria-expanded={expanded}
+          onClick={() => collapsible && toggle(openParts, partKey, setOpenParts)} disabled={!collapsible}>
+          <span className="mt-part-num">{num}</span>
+          <span className="mt-part-titles">
+            <span className="mt-part-label">{part.label}</span>
+            <span className="mt-part-meaning">{part.meaning}</span>
+          </span>
+          <span className="mt-part-count">{list.length}</span>
+          {collapsible && <span className={`mt-chev${expanded ? ' mt-chev-open' : ''}`} aria-hidden>›</span>}
+        </button>
+        {expanded && (
+          <div className="mt-part-body">
+            {linked.map((it) => <Card it={it} fromMap key={it.id} />)}
+            {KIND_ORDER.map((kind) => {
+              const group = rest.filter((it) => it.kind === kind);
+              if (!group.length) return null;
+              const key = `${partKey}:${kind}`;
+              const shown = unfolded.has(key) ? group : group.slice(0, FOLD);
+              return (
+                <div className="mt-group" key={kind}>
+                  <div className="mt-subhead">{KIND_GROUP[kind]}</div>
+                  {shown.map((it) => <Card it={it} key={it.id} />)}
+                  {group.length > FOLD && (
+                    <button type="button" className="mt-more" onClick={() => toggle(unfolded, key, setUnfolded)}>
+                      {unfolded.has(key) ? 'Свернуть' : `Показать ещё ${group.length - FOLD}`}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  const searchOn = q.trim().length >= 3;
+
+  return (
+    <main className="mt-wrap">
+      <link rel="preconnect" href="https://fonts.googleapis.com" />
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+      <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800;900&family=Manrope:wght@400;500;600;700&subset=cyrillic,latin&display=swap"
+        rel="stylesheet" media="print"
+        onLoad={(e) => { (e.currentTarget as HTMLLinkElement).media = 'all'; }} />
+      <noscript>
+        <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800;900&family=Manrope:wght@400;500;600;700&subset=cyrillic,latin&display=swap" rel="stylesheet" />
+      </noscript>
+
+      <header className="mt-top">
+        <a className="mt-back" href="/dostup">‹ Кабинет</a>
+        <div className="mt-brand">Материалы</div>
+        <div className="mt-sub">Всё, что есть в кабинете, по 8 частям метода 360</div>
+      </header>
+
+      {demo && state === 'ok' && (
+        <div className="mt-demo">Демо: карта выдуманная, ступень «{need.step}».</div>
+      )}
+
+      {state === 'load' && (
+        <div className="mt-state"><div className="mt-spinner" /><p>Загрузка…</p></div>
+      )}
+
+      {state === 'guest' && (
+        <div className="mt-card">
+          <div className="mt-login-title">Вход в раздел</div>
+          <div className="mt-login-sub">Материалы привязаны к твоему Telegram. Войди, и откроется всё, что есть на твоём тарифе.</div>
+          <TelegramLoginButton />
+          <a className="mt-login-alt" href={BOT_URL} target="_blank" rel="noopener noreferrer">Или открыть в боте →</a>
+        </div>
+      )}
+
+      {state === 'ok' && (
+        <>
+          <div className="mt-search">
+            <span className="mt-search-icon" aria-hidden>⌕</span>
+            <input className="mt-search-input" type="search" value={q} onChange={(e) => setQ(e.target.value)}
+              placeholder="Найди своими словами: «не покупают»" aria-label="Поиск по материалам"
+              enterKeyHint="search" />
+            {q && <button type="button" className="mt-search-clear" onClick={() => setQ('')} aria-label="Очистить">×</button>}
+          </div>
+
+          {searchOn ? (
+            <div className="mt-results">
+              {searching && !results && <div className="mt-hint">Ищу…</div>}
+              {results && results.length === 0 && !searching && (
+                <div className="mt-hint">Ничего не нашлось. Попробуй сказать по-другому, или задай вопрос в сообществе.</div>
+              )}
+              {results?.map((it) => <Card it={it} key={it.id} />)}
+            </div>
+          ) : (
+            <>
+              <div className="mt-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected={tab === 'need'}
+                  className={`mt-tab${tab === 'need' ? ' mt-tab-on' : ''}`} onClick={() => setTab('need')}>Мне нужно</button>
+                <button type="button" role="tab" aria-selected={tab === 'all'}
+                  className={`mt-tab${tab === 'all' ? ' mt-tab-on' : ''}`} onClick={() => setTab('all')}>Все</button>
+              </div>
+
+              {tab === 'need' && !need.hasRoadmap && (
+                <div className="mt-card mt-empty">
+                  <div className="mt-login-title">Карта появится после интервью</div>
+                  <div className="mt-login-sub">Когда маршрут будет готов, здесь останется только то, что нужно на твоём шаге. Пока смотри всё во вкладке «Все».</div>
+                </div>
+              )}
+
+              {tab === 'need' && need.hasRoadmap && (
+                <>
+                  {need.step && <div className="mt-hint">Твой шаг сейчас: <b>{need.step}</b></div>}
+                  {needParts.map((p) => <PartBlock partKey={p.key} collapsible={false} key={p.key} />)}
+                </>
+              )}
+
+              {tab === 'all' && PARTS.map((p) => <PartBlock partKey={p.key} collapsible key={p.key} />)}
+            </>
+          )}
+        </>
+      )}
+
+      <style>{`
+        html, body {
+          background: oklch(0.97 0.006 75) !important;
+          height: auto !important; min-height: 100% !important;
+          overflow-y: auto !important; position: static !important;
+        }
+        .mt-wrap {
+          --mt-bg: oklch(0.97 0.006 75); --mt-text: oklch(0.16 0.015 55);
+          --mt-muted: oklch(0.46 0.012 55); --mt-accent: oklch(0.60 0.19 52);
+          --mt-accent-soft: oklch(0.93 0.04 52); --mt-surface: oklch(1 0 0);
+          --mt-line: oklch(0.90 0.008 75);
+          max-width: 540px; margin: 0 auto; padding: 26px 16px 60px;
+          font-family: 'Manrope', system-ui, sans-serif; color: var(--mt-text);
+          background: var(--mt-bg); min-height: 100svh;
+        }
+        .mt-wrap * { box-sizing: border-box; }
+        .mt-top { margin-bottom: 16px; }
+        .mt-back { display: inline-block; text-decoration: none; color: var(--mt-muted); font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+        .mt-back:hover { color: var(--mt-accent); }
+        .mt-brand { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 28px; letter-spacing: -0.025em; }
+        .mt-sub { color: var(--mt-muted); font-size: 13px; margin-top: 3px; line-height: 1.4; }
+        .mt-demo {
+          background: var(--mt-accent-soft); border-radius: 12px; padding: 10px 13px;
+          font-size: 13px; margin-bottom: 14px; line-height: 1.4;
+        }
+        .mt-card {
+          background: var(--mt-surface); border: 1px solid var(--mt-line); border-radius: 18px;
+          padding: 18px; margin-bottom: 14px;
+        }
+        .mt-login-title { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 16px; }
+        .mt-login-sub { color: var(--mt-muted); font-size: 13px; margin: 5px 0 0; line-height: 1.45; }
+        .mt-tg-login { margin-top: 12px; min-height: 46px; }
+        .mt-login-alt { display: inline-block; margin-top: 12px; text-decoration: none; color: var(--mt-muted); font-size: 13px; font-weight: 600; }
+
+        .mt-search {
+          position: sticky; top: 8px; z-index: 5; display: flex; align-items: center; gap: 8px;
+          background: var(--mt-surface); border: 1px solid var(--mt-line); border-radius: 14px;
+          padding: 0 6px 0 13px; margin-bottom: 12px; box-shadow: 0 4px 14px oklch(0.16 0.015 55 / 0.05);
+        }
+        .mt-search:focus-within { border-color: var(--mt-accent); }
+        .mt-search-icon { color: var(--mt-muted); font-size: 18px; line-height: 1; }
+        .mt-search-input {
+          flex: 1; min-width: 0; border: none; outline: none; background: none; color: var(--mt-text);
+          font-family: inherit; font-size: 16px; padding: 13px 0;
+        }
+        .mt-search-input::-webkit-search-cancel-button { display: none; }
+        .mt-search-clear {
+          flex: 0 0 auto; width: 34px; height: 34px; border: none; background: none; cursor: pointer;
+          color: var(--mt-muted); font-size: 22px; line-height: 1; border-radius: 10px;
+        }
+
+        .mt-tabs {
+          display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 14px;
+          background: oklch(0.93 0.006 75); border-radius: 12px;
+        }
+        .mt-tab {
+          border: none; background: none; cursor: pointer; font-family: 'Archivo', system-ui, sans-serif;
+          font-weight: 800; font-size: 14px; color: var(--mt-muted); padding: 10px 8px; border-radius: 9px;
+        }
+        .mt-tab-on { background: var(--mt-surface); color: var(--mt-text); box-shadow: 0 1px 3px oklch(0.16 0.015 55 / 0.08); }
+        .mt-hint { color: var(--mt-muted); font-size: 13.5px; line-height: 1.45; margin: 0 2px 12px; }
+        .mt-hint b { color: var(--mt-text); font-weight: 700; }
+
+        .mt-part {
+          background: var(--mt-surface); border: 1px solid var(--mt-line); border-radius: 18px;
+          margin-bottom: 10px; overflow: hidden;
+        }
+        .mt-part-head {
+          display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+          background: none; border: none; padding: 15px 16px; color: inherit; font-family: inherit; cursor: pointer;
+        }
+        .mt-part-head:disabled { cursor: default; }
+        .mt-part-num {
+          flex: 0 0 auto; width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center;
+          background: var(--mt-accent-soft); color: var(--mt-accent);
+          font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 14px;
+        }
+        .mt-part-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .mt-part-label { font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 16.5px; letter-spacing: -0.01em; line-height: 1.2; }
+        .mt-part-meaning { color: var(--mt-muted); font-size: 12.5px; line-height: 1.35; }
+        .mt-part-count { flex: 0 0 auto; color: var(--mt-muted); font-size: 12.5px; font-weight: 700; }
+        .mt-chev { flex: 0 0 auto; font-size: 22px; color: var(--mt-muted); line-height: 1; transition: transform .15s; }
+        .mt-chev-open { transform: rotate(90deg); color: var(--mt-accent); }
+        .mt-part-body { display: grid; gap: 8px; padding: 0 12px 14px; }
+        .mt-group { display: grid; gap: 8px; }
+        .mt-subhead {
+          font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+          color: var(--mt-muted); margin: 8px 4px 0;
+        }
+        .mt-more {
+          justify-self: start; border: none; background: none; cursor: pointer; padding: 4px 4px;
+          color: var(--mt-accent); font-family: inherit; font-weight: 700; font-size: 13px;
+        }
+
+        .mt-results { display: grid; gap: 9px; }
+        .mt-results .mt-mat { background: var(--mt-surface); }
+        .mt-mat {
+          display: flex; flex-direction: column; gap: 7px; width: 100%; text-align: left;
+          background: var(--mt-bg); border: 1px solid var(--mt-line); border-radius: 13px; padding: 12px 13px;
+          color: inherit; font-family: inherit; cursor: pointer; transition: border-color .12s;
+        }
+        .mt-mat:hover:not(:disabled) { border-color: var(--mt-accent); }
+        .mt-mat:active:not(:disabled) { transform: translateY(1px); }
+        .mt-mat-locked { cursor: default; opacity: 0.72; }
+        .mt-mat-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+        .mt-kind {
+          font-size: 11px; font-weight: 700; background: var(--mt-accent-soft); color: var(--mt-accent);
+          padding: 3px 8px; border-radius: 999px;
+        }
+        .mt-mat-locked .mt-kind { background: oklch(0.93 0.004 75); color: var(--mt-muted); }
+        .mt-frommap {
+          font-size: 11px; font-weight: 700; color: oklch(0.50 0.13 155); background: oklch(0.94 0.05 155);
+          padding: 3px 8px; border-radius: 999px;
+        }
+        .mt-mat-row { display: flex; align-items: flex-start; gap: 10px; }
+        .mt-mat-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+        .mt-mat-title { font-weight: 700; font-size: 14.5px; line-height: 1.3; overflow-wrap: anywhere; }
+        .mt-mat-note {
+          color: var(--mt-muted); font-size: 12.5px; line-height: 1.4;
+          display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+        }
+        .mt-mat-arr { flex: 0 0 auto; color: var(--mt-accent); font-size: 20px; line-height: 1.1; }
+        .mt-mat-locked .mt-mat-arr { font-size: 13px; }
+        .mt-snips { display: grid; gap: 6px; }
+        .mt-snip {
+          display: block; font-size: 12.5px; line-height: 1.45; color: var(--mt-text);
+          background: var(--mt-bg); border-left: 3px solid var(--mt-accent-soft); border-radius: 4px 8px 8px 4px;
+          padding: 7px 10px;
+        }
+        .mt-time {
+          display: inline-block; margin-right: 6px; font-weight: 700; font-size: 11.5px; color: var(--mt-accent);
+          font-variant-numeric: tabular-nums;
+        }
+        .mt-state { text-align: center; padding: 48px 16px; }
+        .mt-state p { color: var(--mt-muted); margin: 0; }
+        .mt-spinner {
+          width: 24px; height: 24px; border: 3px solid var(--mt-line); border-top-color: var(--mt-accent);
+          border-radius: 50%; margin: 0 auto 12px; animation: mt-spin .8s linear infinite; display: inline-block;
+        }
+        @keyframes mt-spin { to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) {
+          .mt-chev, .mt-mat { transition: none; }
+          .mt-spinner { animation-duration: 2s; }
+        }
+      `}</style>
+    </main>
+  );
+}
+
+export default function MaterialyPage() {
+  return <Suspense fallback={null}><MaterialyInner /></Suspense>;
+}
