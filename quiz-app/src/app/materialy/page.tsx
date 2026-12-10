@@ -69,10 +69,13 @@ function MaterialyInner() {
   const [searching, setSearching] = useState(false);
   // Подписанный initData Mini App: сервер верит только ему или сессии-cookie.
   const initData = useRef('');
+  const demoKey = useRef('');
   const authHeaders = () => (initData.current ? { 'x-tg-init-data': initData.current } : undefined);
 
   useEffect(() => {
-    const isDemo = new URLSearchParams(window.location.search).get('demo') === '1';
+    const params = new URLSearchParams(window.location.search);
+    const isDemo = params.get('demo') === '1';
+    demoKey.current = isDemo ? params.get('key') ?? '' : '';
     setDemo(isDemo);
     let stop = false;
     (async () => {
@@ -85,6 +88,7 @@ function MaterialyInner() {
       try {
         const qs = new URLSearchParams();
         if (isDemo) qs.set('demo', '1');
+        if (demoKey.current) qs.set('key', demoKey.current);
         const res = await fetch(`/api/cabinet/materialy${qs.toString() ? `?${qs}` : ''}`, { headers: authHeaders() });
         const data = await res.json();
         if (stop) return;
@@ -112,6 +116,7 @@ function MaterialyInner() {
       try {
         const qs = new URLSearchParams({ q: query });
         if (demo) qs.set('demo', '1');
+        if (demoKey.current) qs.set('key', demoKey.current);
         const res = await fetch(`/api/cabinet/materialy?${qs}`, { signal: ctrl.signal, headers: authHeaders() });
         const data = await res.json();
         setResults(data.results || []);

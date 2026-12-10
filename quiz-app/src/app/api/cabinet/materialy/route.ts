@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'node:crypto';
 import { verifyInitData, verifySession, SESSION_COOKIE } from '@/lib/telegram-login';
 import { prisma } from '@/lib/prisma';
 import { currentStepPosition } from '@/lib/roadmap';
@@ -24,7 +25,8 @@ export const runtime = 'nodejs';
 // ?demo=1 — показ с выдуманной картой. Открыто всё только при локальной
 // разработке (NODE_ENV != production). На Vercel (превью и прод) NODE_ENV =
 // production: превью открыто по ссылке всем, поэтому там демо видит только
-// названия под замком.
+// названия под замком. Исключение: ?demo=1&key=<MATERIALY_DEMO_KEY>. Ключ
+// задан только в Preview-окружении ветки на Vercel, без него демо закрыто.
 
 interface Need {
   hasRoadmap: boolean;
@@ -41,6 +43,15 @@ const DEMO_NEED: Need = {
   parts: ['produkt', 'prodazhi', 'kontent'],
   ids: ['workshops:soldout', 'kurs:07-obshaya-formula'],
 };
+
+/** Ключ демо совпал с MATERIALY_DEMO_KEY. Нет переменной = ключа нет. */
+function demoKeyOk(key: string | null): boolean {
+  const want = process.env.MATERIALY_DEMO_KEY || '';
+  if (!want || !key) return false;
+  const a = crypto.createHash('sha256').update(key).digest();
+  const b = crypto.createHash('sha256').update(want).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 function viewerId(request: NextRequest): number | null {
   const botToken = process.env.BOT_TOKEN || '';
@@ -128,7 +139,9 @@ export async function GET(request: NextRequest) {
     }
 
     const tiers: Record<string, number> = demo
-      ? (process.env.NODE_ENV !== 'production' ? { uroven: 3, opt: 1, sync: 0 } : {})
+      ? (process.env.NODE_ENV !== 'production' || demoKeyOk(request.nextUrl.searchParams.get('key'))
+        ? { uroven: 3, opt: 1, sync: 0 }
+        : {})
       : await tiersForTelegram(telegramId!);
 
     const q = (request.nextUrl.searchParams.get('q') ?? '').trim().slice(0, 120);
