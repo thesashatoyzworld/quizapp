@@ -25,8 +25,8 @@ export const runtime = 'nodejs';
 // ?demo=1 — показ с выдуманной картой. Открыто всё только при локальной
 // разработке (NODE_ENV != production). На Vercel (превью и прод) NODE_ENV =
 // production: превью открыто по ссылке всем, поэтому там демо видит только
-// названия под замком. Исключение: ?demo=1&key=<MATERIALY_DEMO_KEY>. Ключ
-// задан только в Preview-окружении ветки на Vercel, без него демо закрыто.
+// названия под замком. Исключение только на превью: ?demo=1&key=<ключ>,
+// ключ сверяется с отпечатком DEMO_KEY_SHA256. В продакшене не открывает.
 
 interface Need {
   hasRoadmap: boolean;
@@ -44,13 +44,20 @@ const DEMO_NEED: Need = {
   ids: ['workshops:soldout', 'kurs:07-obshaya-formula'],
 };
 
-/** Ключ демо совпал с MATERIALY_DEMO_KEY. Нет переменной = ключа нет. */
+/**
+ * Отпечаток ключа демо (SHA-256). Сам ключ знает только Саша, в коде его нет.
+ * Открывает демо только на превью Vercel и локально: в продакшене (VERCEL_ENV
+ * = production) ключ не работает никогда.
+ */
+const DEMO_KEY_SHA256 = 'ecbf8d42fe5a5e5256902d36e05aa869ae23bba413372091b76e266b58680cfa';
+
 function demoKeyOk(key: string | null): boolean {
-  const want = process.env.MATERIALY_DEMO_KEY || '';
-  if (!want || !key) return false;
-  const a = crypto.createHash('sha256').update(key).digest();
-  const b = crypto.createHash('sha256').update(want).digest();
-  return crypto.timingSafeEqual(a, b);
+  if (process.env.VERCEL_ENV === 'production') return false;
+  if (process.env.VERCEL_ENV !== 'preview' && process.env.NODE_ENV === 'production') return false;
+  if (!key) return false;
+  const got = crypto.createHash('sha256').update(key).digest();
+  const want = Buffer.from(DEMO_KEY_SHA256, 'hex');
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
 }
 
 function viewerId(request: NextRequest): number | null {
