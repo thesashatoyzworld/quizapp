@@ -269,7 +269,7 @@ function MaterialyInner() {
           <div className="mt-search">
             <span className="mt-search-icon" aria-hidden>⌕</span>
             <input className="mt-search-input" type="search" value={q} onChange={(e) => setQ(e.target.value)}
-              placeholder="Найди своими словами: «не покупают»" aria-label="Поиск по материалам"
+              placeholder="Своими словами: «не покупают»" aria-label="Поиск по материалам"
               enterKeyHint="search" />
             {q && <button type="button" className="mt-search-clear" onClick={() => setQ('')} aria-label="Очистить">×</button>}
           </div>

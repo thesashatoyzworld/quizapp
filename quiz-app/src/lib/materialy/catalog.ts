@@ -178,14 +178,18 @@ function stem(w: string): string {
 
 /**
  * Слова, которыми одно и то же говорят по-разному. Совпадение любой основы
- * группы засчитывается как совпадение слова из запроса.
+ * группы засчитывается как совпадение слова из запроса. Знак $ в конце =
+ * только это слово целиком: «день» по основе ловил бы «деньги».
  */
 const SYNONYMS: string[][] = [
+  ['день$', 'дня$', 'дней$', 'днем$', 'ежеднев'],
   ['нейрон', 'нейрос', 'claude', 'клод', 'chatgpt', 'gpt'],
   ['сай', 'лендинг'],
   ['страш', 'страх', 'боюс', 'бояться', 'боит'],
   ['подня', 'подним', 'повыс', 'повыш'],
-  ['хук', 'зацеп'],
+  ['хук'],
+  // «цен» по основе ловит «ценность»
+  ['цена$', 'цены$', 'цену$', 'ценой$', 'цене$', 'ценник', 'прайс'],
   ['покупа', 'купят', 'купил', 'покупк'],
 ];
 
@@ -198,8 +202,12 @@ export function queryStems(q: string): string[][] {
     const st = stem(w);
     if (seen.has(st)) continue;
     seen.add(st);
-    const group = SYNONYMS.find((g) => g.some((x) => st.startsWith(x) || x.startsWith(st)));
-    out.push(group ? [...new Set([st, ...group])] : [st]);
+    const group = SYNONYMS.find((g) => g.some((x) => (x.endsWith('$')
+      ? w === x.slice(0, -1)
+      : st.startsWith(x) || x.startsWith(st))));
+    if (!group) out.push([st]);
+    // Группа точных слов заменяет основу: она и была слишком широкой.
+    else out.push(group.some((x) => x.endsWith('$')) ? group : [...new Set([st, ...group])]);
   }
   return out;
 }
@@ -224,20 +232,29 @@ function chunks(): Chunk[] {
   for (const e of buildMap()) {
     if (e.section !== 'sozvony') continue;
     const text = materialText(e).replace(/\s+/g, ' ');
+    // Куски по ~600 знаков с нахлёстом, границы по пробелу: слово не рвём.
     for (let i = 0; i < text.length; i += 600) {
-      const piece = text.slice(i, i + 650);
-      out.push({ id: `sozvony:${e.slug}`, text: piece, words: words(piece) });
+      const from = i === 0 ? 0 : text.indexOf(' ', i) + 1;
+      if (from <= 0) break;
+      const end = text.indexOf(' ', i + 650);
+      const piece = text.slice(from, end < 0 ? text.length : end).trim();
+      if (piece) out.push({ id: `sozvony:${e.slug}`, text: piece, words: words(piece) });
     }
   }
   chunkCache = out;
   return out;
 }
 
+/** Слово текста подходит под основу (или под точное слово с $). */
+function matches(w: string, s: string): boolean {
+  return s.endsWith('$') ? w === s.slice(0, -1) : w.startsWith(s);
+}
+
 /** Сколько слов запроса нашлось среди слов текста. */
 function hits(ws: string[], groups: string[][]): Set<number> {
   const found = new Set<number>();
   groups.forEach((g, i) => {
-    if (ws.some((w) => g.some((s) => w.startsWith(s)))) found.add(i);
+    if (ws.some((w) => g.some((s) => matches(w, s)))) found.add(i);
   });
   return found;
 }
@@ -254,7 +271,9 @@ function snippet(text: string, groups: string[][]): string {
   const low = norm(text);
   let at = -1;
   for (const s of stems) {
-    const re = new RegExp(`(^|[^\\p{L}])${s}`, 'u');
+    const re = s.endsWith('$')
+      ? new RegExp(`(^|[^\\p{L}])${s.slice(0, -1)}(?![\\p{L}])`, 'u')
+      : new RegExp(`(^|[^\\p{L}])${s}`, 'u');
     const m = re.exec(low);
     if (m && (at < 0 || m.index < at)) at = m.index;
   }
