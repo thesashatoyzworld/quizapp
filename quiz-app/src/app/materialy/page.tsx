@@ -5,6 +5,10 @@ import { waitForTelegramWebApp } from '@/lib/telegram-ready';
 import { trackSection, trackMaterial } from '@/lib/cabinet-track';
 import { PARTS, type PartKey } from '@/content/materialy/parts';
 import { momentHref } from '@/lib/materialy/moment';
+import { TourBubble, TourSkip, TourStyles, TourToast, useTourToast } from '@/components/tour/Tour';
+import {
+  loadTourProgress, resetTourProgress, saveTourProgress, takeTourParam, type TourProgress,
+} from '@/components/tour/progress';
 
 // Раздел «Материалы». Первый экран открывает по одному: «Начни с этого»,
 // 1-2 основных материала целиком под шаг человека в карте (урок, воркшоп,
@@ -43,6 +47,17 @@ interface Need {
 const MOMENT_SECTIONS = ['kurs', 'razbory', 'sozvony', 'neyronki'];
 
 const BOT_URL = 'https://t.me/testtoyzbot';
+
+// День 4 онбординга: три шага по настоящим элементам страницы.
+// Нет подборки «Начни с этого» — первый шаг выпадает, остаётся «Шаг 1 из 2».
+const TOUR_PAGE = 'materialy-day4';
+type TourStep = 'pick' | 'search' | 'all';
+const TOUR_TEXT: Record<TourStep, string> = {
+  pick: 'Это главное под твой шаг из карты. Открой.',
+  search: 'Если ищешь что-то своё, пиши своими словами: «не покупают», «страшно снимать».',
+  all: 'Здесь всё остальное по тем же 8 частям, что в твоей карте. Загляни.',
+};
+const TOUR_DONE = '🎉 День 4 пройден';
 /** Сколько карточек одного вида показываем в части каталога до «Показать ещё». */
 const FOLD = 5;
 
@@ -85,6 +100,10 @@ function MaterialyInner() {
   const initData = useRef('');
   const demoKey = useRef('');
   const authHeaders = () => (initData.current ? { 'x-tg-init-data': initData.current } : undefined);
+  // Обучение: null = не идёт. hold = пауза после шага, чтобы увидеть тост и результат.
+  const [tour, setTour] = useState<TourProgress | null>(null);
+  const [tourHold, setTourHold] = useState(false);
+  const [toast, showToast] = useTourToast();
 
   // Каталог живёт на ?view=all: системная «назад» возвращает на первый экран.
   useEffect(() => {
@@ -116,6 +135,20 @@ function MaterialyInner() {
     const isDemo = params.get('demo') === '1';
     demoKey.current = isDemo ? params.get('key') ?? '' : '';
     setDemo(isDemo);
+    // В демо обучение стартует само; ?tour=1 запускает, ?tour=reset начинает с нуля.
+    const tp = takeTourParam();
+    if (tp === 'reset') resetTourProgress(TOUR_PAGE);
+    let prog = loadTourProgress(TOUR_PAGE);
+    if (tp === '1' && prog?.finished) prog = null;
+    if (!prog && (isDemo || tp)) prog = { done: [] };
+    if (prog && !prog.finished) {
+      if (prog.pendingToast) {
+        showToast(prog.pendingToast);
+        prog = { ...prog, pendingToast: undefined };
+        saveTourProgress(TOUR_PAGE, prog);
+      }
+      setTour(prog);
+    }
     let stop = false;
     (async () => {
       const tg = await waitForTelegramWebApp();
@@ -141,7 +174,7 @@ function MaterialyInner() {
       }
     })();
     return () => { stop = true; };
-  }, []);
+  }, [showToast]);
 
   // Поиск: ждём паузу в наборе, старый ответ не перетирает новый.
   useEffect(() => {
@@ -172,6 +205,52 @@ function MaterialyInner() {
     .map((p) => ({ it: items.find((x) => x.id === p.id), pick: p }))
     .filter((p): p is { it: Item; pick: Pick } => !!p.it && !p.it.locked)
     .slice(0, 2), [need, items]);
+
+  const tourSteps: TourStep[] = picks.length > 0 ? ['pick', 'search', 'all'] : ['search', 'all'];
+  const tourStep: TourStep | null = state === 'ok' && tour && !tour.finished
+    ? tourSteps.find((s) => !tour.done.includes(s)) ?? null : null;
+  const tourShow = tourStep && !tourHold && view === 'home' ? tourStep : null;
+
+  /** Шаг сделан: тост, сохранить (до ухода со страницы), пауза перед следующим. */
+  function tourComplete(step: TourStep) {
+    if (!tour || tourStep !== step) return;
+    const idx = tourSteps.indexOf(step);
+    const last = idx === tourSteps.length - 1;
+    const msg = last ? TOUR_DONE : `✅ Шаг ${idx + 1} из ${tourSteps.length} пройден`;
+    const next: TourProgress = { done: [...tour.done, step], finished: last || undefined };
+    // Если человек уходит по ссылке, тост покажем по возвращении.
+    saveTourProgress(TOUR_PAGE, { ...next, pendingToast: last ? undefined : msg });
+    // Остались на странице: тост уже показан, убираем его из «на потом».
+    setTimeout(() => {
+      const cur = loadTourProgress(TOUR_PAGE);
+      if (cur?.pendingToast === msg) saveTourProgress(TOUR_PAGE, { ...cur, pendingToast: undefined });
+    }, 2400);
+    setTour(next);
+    showToast(msg);
+    trackMaterial('materialy', `tour-day4:${step}`, `Обучение, день 4: ${step}`, tgId);
+    if (!last) {
+      setTourHold(true);
+      setTimeout(() => setTourHold(false), 2000);
+    }
+  }
+
+  // Шаг 2 засчитан, когда по запросу пришли результаты; шаг 3, когда открыт каталог.
+  const tourDoneNow: TourStep | null =
+    tourStep === 'search' && !searching && !!results && results.length > 0 ? 'search'
+      : tourStep === 'all' && view === 'all' ? 'all' : null;
+  useEffect(() => {
+    if (!tourDoneNow) return;
+    const t = setTimeout(() => tourComplete(tourDoneNow), 0);
+    return () => clearTimeout(t);
+  });
+  // Новый шаг: подводим экран к цели.
+  useEffect(() => {
+    if (!tourShow || tourShow === 'search') return;
+    const t = setTimeout(() => {
+      document.querySelector(`[data-tour="${tourShow}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 150);
+    return () => clearTimeout(t);
+  }, [tourShow]);
 
   /** Адрес материала, открытого на куске: время, слова запроса, откуда пришли. */
   function hrefAt(it: Item, snip?: Snip, from: 'search' | 'need' = 'search'): string {
@@ -252,11 +331,12 @@ function MaterialyInner() {
   }
 
   /** Материал под шаг: зачем он тебе крупно, что это за материал мелко. */
-  function PickCard({ it, pick }: { it: Item; pick: Pick }) {
+  function PickCard({ it, pick, spot }: { it: Item; pick: Pick; spot?: boolean }) {
     const at = pick.s !== undefined ? { t: pick.t, s: pick.s, text: '' } : undefined;
     return (
-      <a className="mt-pick" href={hrefAt(it, at, 'need')}
-        onClick={(e) => { e.preventDefault(); open(it, at, 'need'); }}>
+      <a className={`mt-pick${spot ? ' tour-spot' : ''}`} href={hrefAt(it, at, 'need')}
+        data-tour={spot ? 'pick' : undefined}
+        onClick={(e) => { e.preventDefault(); if (spot) tourComplete('pick'); open(it, at, 'need'); }}>
         {pick.why && <span className="mt-pick-why">{pick.why}</span>}
         <span className="mt-pick-src">
           <span className="mt-pick-kind">{it.kind}</span>
@@ -373,7 +453,9 @@ function MaterialyInner() {
               <>
                 <div className="mt-search-label">Начни с этого</div>
                 <div className="mt-picks">
-                  {picks.map(({ it, pick }) => <PickCard it={it} pick={pick} key={it.id} />)}
+                  {picks.map(({ it, pick }, i) => (
+                    <PickCard it={it} pick={pick} key={it.id} spot={i === 0 && tourShow === 'pick'} />
+                  ))}
                 </div>
               </>
             ) : (
@@ -382,7 +464,8 @@ function MaterialyInner() {
           )}
 
           <div className="mt-search-label">Найди своими словами</div>
-          <div className="mt-search">
+          <div className={`mt-search${tourShow === 'search' ? ' tour-ring' : ''}`}
+            data-tour={tourShow === 'search' ? 'search' : undefined}>
             <span className="mt-search-icon" aria-hidden>⌕</span>
             <input className="mt-search-input" type="search" value={q} onChange={(e) => setQ(e.target.value)}
               placeholder="Например: «не покупают»" aria-label="Поиск по материалам"
@@ -400,12 +483,28 @@ function MaterialyInner() {
             </div>
           )}
 
-          <button type="button" className="mt-all" onClick={() => goView('all')}>
+          <button type="button" className={`mt-all${tourShow === 'all' ? ' tour-spot' : ''}`}
+            data-tour={tourShow === 'all' ? 'all' : undefined} onClick={() => goView('all')}>
             <span>Все материалы</span>
             <span className="mt-all-count">{items.length} →</span>
           </button>
         </>
       )}
+
+      {tourShow && (
+        <TourBubble target={tourShow}>
+          Шаг {tourSteps.indexOf(tourShow) + 1} из {tourSteps.length}. {TOUR_TEXT[tourShow]}
+        </TourBubble>
+      )}
+      {tourStep && !tourHold && (
+        <TourSkip onSkip={() => {
+          const next: TourProgress = { done: tour?.done ?? [], finished: true, skipped: true };
+          saveTourProgress(TOUR_PAGE, next);
+          setTour(next);
+        }} />
+      )}
+      <TourToast text={toast} />
+      {tour && <TourStyles />}
 
       <style>{`
         html, body {
