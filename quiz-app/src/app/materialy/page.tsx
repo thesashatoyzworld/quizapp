@@ -6,11 +6,12 @@ import { trackSection, trackMaterial } from '@/lib/cabinet-track';
 import { PARTS, type PartKey } from '@/content/materialy/parts';
 import { momentHref } from '@/lib/materialy/moment';
 
-// Раздел «Материалы»: все материалы кабинета в одном месте, разложенные по
-// 8 частям метода 360 (те же, что в интервью и на карте). Вкладка «Мне нужно»
-// берёт части текущей ступени и открытых задач карты, поиск ищет своими
-// словами по расшифровкам. Список и поиск приходят с сервера
-// (/api/cabinet/materialy): приватных текстов в клиентском бандле нет.
+// Раздел «Материалы». Первый экран открывает по одному: до 3 кусков записей
+// под шаг человека в карте (подбирает нейронка), поиск своими словами и
+// ссылка «Все материалы» на полный каталог по 8 частям метода 360
+// (?view=all, чтобы кнопка «назад» возвращала на первый экран). Список и
+// поиск приходят с сервера (/api/cabinet/materialy): приватных текстов в
+// клиентском бандле нет.
 
 interface Item {
   id: string;
@@ -30,17 +31,15 @@ interface Item {
 interface Snip { t?: string; s?: number; text: string; why?: string }
 
 interface Need {
-  hasRoadmap: boolean; step: string; parts: PartKey[]; ids: string[];
-  query?: string; pieces?: Record<string, Snip>;
+  hasRoadmap: boolean; step: string; query?: string; pieces?: Record<string, Snip>;
 }
 
 /** Разделы кабинета, которые умеют открываться на куске (?t=, ?q=). */
 const MOMENT_SECTIONS = ['kurs', 'razbory', 'sozvony', 'neyronki'];
 
 const BOT_URL = 'https://t.me/testtoyzbot';
-/** Сколько карточек одного вида показываем в части до «Показать ещё»: во «Мне нужно» меньше. */
-const FOLD_ALL = 5;
-const FOLD_NEED = 3;
+/** Сколько карточек одного вида показываем в части каталога до «Показать ещё». */
+const FOLD = 5;
 
 const KIND_ORDER = ['урок', 'промпт', 'приложение', 'воркшоп', 'разбор', 'созвон'];
 const KIND_GROUP: Record<string, string> = {
@@ -68,10 +67,10 @@ function TelegramLoginButton() {
 function MaterialyInner() {
   const [state, setState] = useState<'load' | 'guest' | 'ok'>('load');
   const [items, setItems] = useState<Item[]>([]);
-  const [need, setNeed] = useState<Need>({ hasRoadmap: false, step: '', parts: [], ids: [] });
+  const [need, setNeed] = useState<Need>({ hasRoadmap: false, step: '' });
   const [tgId, setTgId] = useState<number | null>(null);
   const [demo, setDemo] = useState(false);
-  const [tab, setTab] = useState<'need' | 'all'>('need');
+  const [view, setView] = useState<'home' | 'all'>('home');
   const [openParts, setOpenParts] = useState<Set<PartKey>>(new Set());
   const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
   const [q, setQ] = useState('');
@@ -81,6 +80,31 @@ function MaterialyInner() {
   const initData = useRef('');
   const demoKey = useRef('');
   const authHeaders = () => (initData.current ? { 'x-tg-init-data': initData.current } : undefined);
+
+  // Каталог живёт на ?view=all: системная «назад» возвращает на первый экран.
+  useEffect(() => {
+    const sync = () => setView(new URLSearchParams(window.location.search).get('view') === 'all' ? 'all' : 'home');
+    sync();
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, []);
+
+  function goView(next: 'home' | 'all') {
+    const url = new URL(window.location.href);
+    if (next === 'all') {
+      url.searchParams.set('view', 'all');
+      window.history.pushState({ mtView: 'all' }, '', url);
+    } else if ((window.history.state as { mtView?: string } | null)?.mtView === 'all') {
+      // Пришли в каталог с первого экрана: обычный шаг назад по истории.
+      window.history.back();
+      return;
+    } else {
+      url.searchParams.delete('view');
+      window.history.replaceState(null, '', url);
+    }
+    setView(next);
+    window.scrollTo(0, 0);
+  }
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -104,9 +128,7 @@ function MaterialyInner() {
         if (stop) return;
         if (!data.identified) { setState('guest'); return; }
         setItems(data.items || []);
-        const n: Need = data.need;
-        setNeed(n);
-        if (!n.hasRoadmap) setTab('all');
+        setNeed(data.need);
         setState('ok');
         trackSection('materialy', id);
       } catch {
@@ -140,24 +162,10 @@ function MaterialyInner() {
     return () => { clearTimeout(t); ctrl.abort(); };
   }, [q, tgId, demo]);
 
-  // «Мне нужно»: части по карте плюс части материалов, на которые карта ссылается.
-  const needParts = useMemo(() => {
-    const set = new Set<PartKey>(need.parts);
-    for (const it of items) if (need.ids.includes(it.id)) set.add(it.parts[0]);
-    return PARTS.filter((p) => set.has(p.key));
-  }, [need, items]);
-
-  // Материал бывает в нескольких частях сразу: кусок про шаг показываем один
-  // раз, в первой части вкладки, где материал есть.
-  const pieceHome = useMemo(() => {
-    const home: Record<string, PartKey> = {};
-    for (const id of Object.keys(need.pieces ?? {})) {
-      const it = items.find((x) => x.id === id);
-      const part = it && needParts.find((p) => it.parts.includes(p.key));
-      if (part) home[id] = part.key;
-    }
-    return home;
-  }, [need, items, needParts]);
+  // Куски про шаг: до 3, сервер уже отсеял закрытые по тарифу.
+  const pieces = useMemo(() => Object.entries(need.pieces ?? {})
+    .map(([id, snip]) => ({ it: items.find((x) => x.id === id), snip }))
+    .filter((p): p is { it: Item; snip: Snip } => !!p.it && !p.it.locked), [need, items]);
 
   /** Адрес материала, открытого на куске: время, слова запроса, откуда пришли. */
   function hrefAt(it: Item, snip?: Snip, from: 'search' | 'need' = 'search'): string {
@@ -202,19 +210,14 @@ function MaterialyInner() {
     setter(next);
   }
 
-  function Card({ it, fromMap, partKey }: { it: Item; fromMap?: boolean; partKey?: PartKey }) {
-    // Во «Мне нужно» вместо кусков поиска один кусок про шаг человека:
-    // их до 3 на всю вкладку, подбирает нейронка под шаг и задачи недели.
-    const piece = !searchOn && tab === 'need' && pieceHome[it.id] === partKey ? need.pieces?.[it.id] : undefined;
-    const snips = piece ? [piece] : it.snippets ?? [];
-    const from = piece ? 'need' : 'search';
+  function Card({ it }: { it: Item }) {
+    const snips = it.snippets ?? [];
     return (
       <div className={`mt-mat${it.locked ? ' mt-mat-locked' : ''}`}>
-        <button type="button" className="mt-mat-main" onClick={() => open(it, snips[0], from)}
+        <button type="button" className="mt-mat-main" onClick={() => open(it, snips[0])}
           disabled={it.locked} aria-label={it.locked ? `${it.title}, закрыто` : it.title}>
           <span className="mt-mat-top">
             <span className="mt-kind">{it.kind}</span>
-            {fromMap && <span className="mt-frommap">в твоей карте</span>}
           </span>
           <span className="mt-mat-row">
             <span className="mt-mat-body">
@@ -226,14 +229,11 @@ function MaterialyInner() {
         </button>
         {!it.locked && snips.length > 0 && (
           <span className="mt-snips">
-            {piece && <span className="mt-snips-head">Про твой шаг</span>}
             {snips.map((s, i) => {
-              const href = hrefAt(it, s, from);
               const jump = s.s !== undefined && MOMENT_SECTIONS.includes(it.section);
               return (
-                <a className="mt-snip" key={i} href={href}
-                  onClick={(e) => { e.preventDefault(); open(it, s, from); }}>
-                  {piece && s.why && <span className="mt-why">{s.why}</span>}
+                <a className="mt-snip" key={i} href={hrefAt(it, s)}
+                  onClick={(e) => { e.preventDefault(); open(it, s); }}>
                   {s.t && <span className="mt-time">{jump ? `\u25B6 ${s.t}` : s.t}</span>}
                   {s.text}
                 </a>
@@ -245,46 +245,54 @@ function MaterialyInner() {
     );
   }
 
-  function PartBlock({ partKey, collapsible }: { partKey: PartKey; collapsible: boolean }) {
+  /** Кусок про шаг: зачем он тебе крупно, откуда он мелко, сам кусок коротко. */
+  function PieceCard({ it, snip }: { it: Item; snip: Snip }) {
+    const jump = snip.s !== undefined && MOMENT_SECTIONS.includes(it.section);
+    return (
+      <a className="mt-piece" href={hrefAt(it, snip, 'need')}
+        onClick={(e) => { e.preventDefault(); open(it, snip, 'need'); }}>
+        {snip.why && <span className="mt-piece-why">{snip.why}</span>}
+        <span className="mt-piece-src">
+          <span className="mt-piece-kind">{it.kind}</span>
+          <span className="mt-piece-title">{it.title}</span>
+          {snip.t && <span className="mt-piece-time">{jump ? `\u25B6 ${snip.t}` : snip.t}</span>}
+        </span>
+        <span className="mt-piece-text">{snip.text}</span>
+      </a>
+    );
+  }
+
+  function PartBlock({ partKey }: { partKey: PartKey }) {
     const part = PARTS.find((p) => p.key === partKey)!;
     const list = items.filter((it) => it.parts.includes(partKey));
-    const linked = tab === 'need' ? list.filter((it) => need.ids.includes(it.id)) : [];
-    const rest = list.filter((it) => !linked.includes(it));
-    const expanded = !collapsible || openParts.has(partKey);
+    const expanded = openParts.has(partKey);
     const num = PARTS.indexOf(part) + 1;
-    const fold = tab === 'need' ? FOLD_NEED : FOLD_ALL;
     return (
       <section className="mt-part">
         <button type="button" className="mt-part-head" aria-expanded={expanded}
-          onClick={() => collapsible && toggle(openParts, partKey, setOpenParts)} disabled={!collapsible}>
+          onClick={() => toggle(openParts, partKey, setOpenParts)}>
           <span className="mt-part-num">{num}</span>
           <span className="mt-part-titles">
             <span className="mt-part-label">{part.label}</span>
             <span className="mt-part-meaning">{part.meaning}</span>
           </span>
           <span className="mt-part-count">{list.length}</span>
-          {collapsible && <span className={`mt-chev${expanded ? ' mt-chev-open' : ''}`} aria-hidden>›</span>}
+          <span className={`mt-chev${expanded ? ' mt-chev-open' : ''}`} aria-hidden>›</span>
         </button>
         {expanded && (
           <div className="mt-part-body">
-            {linked.map((it) => <Card it={it} fromMap partKey={partKey} key={it.id} />)}
             {KIND_ORDER.map((kind) => {
-              const group = rest.filter((it) => it.kind === kind);
-              // Во «Мне нужно» карточки с куском про шаг поднимаем наверх группы.
-              if (tab === 'need') {
-                const here = (id: string) => Number(pieceHome[id] === partKey);
-                group.sort((a, b) => here(b.id) - here(a.id));
-              }
+              const group = list.filter((it) => it.kind === kind);
               if (!group.length) return null;
               const key = `${partKey}:${kind}`;
-              const shown = unfolded.has(key) ? group : group.slice(0, fold);
+              const shown = unfolded.has(key) ? group : group.slice(0, FOLD);
               return (
                 <div className="mt-group" key={kind}>
                   <div className="mt-subhead">{KIND_GROUP[kind]}</div>
-                  {shown.map((it) => <Card it={it} partKey={partKey} key={it.id} />)}
-                  {group.length > fold && (
+                  {shown.map((it) => <Card it={it} key={it.id} />)}
+                  {group.length > FOLD && (
                     <button type="button" className="mt-more" onClick={() => toggle(unfolded, key, setUnfolded)}>
-                      {unfolded.has(key) ? 'Свернуть' : `Показать ещё ${group.length - fold}`}
+                      {unfolded.has(key) ? 'Свернуть' : `Показать ещё ${group.length - FOLD}`}
                     </button>
                   )}
                 </div>
@@ -309,13 +317,26 @@ function MaterialyInner() {
       </noscript>
 
       <header className="mt-top">
-        <a className="mt-back" href="/dostup">‹ Кабинет</a>
-        <div className="mt-brand">Материалы</div>
-        <div className="mt-sub">Всё, что есть в кабинете, по 8 частям метода 360</div>
+        {view === 'all' && state === 'ok' ? (
+          <>
+            <button type="button" className="mt-back" onClick={() => goView('home')}>‹ Назад</button>
+            <div className="mt-brand">Все материалы</div>
+            <div className="mt-sub">{items.length} материалов по 8 частям метода 360</div>
+          </>
+        ) : (
+          <>
+            <a className="mt-back" href="/dostup">‹ Кабинет</a>
+            <div className="mt-brand">Материалы</div>
+            <div className="mt-sub">Под твой шаг в карте</div>
+            {state === 'ok' && need.hasRoadmap && need.step && (
+              <div className="mt-step">Шаг: {need.step}</div>
+            )}
+          </>
+        )}
       </header>
 
-      {demo && state === 'ok' && (
-        <div className="mt-demo">Демо: карта выдуманная, ступень «{need.step}».</div>
+      {demo && state === 'ok' && view === 'home' && (
+        <div className="mt-demo">Демо: карта выдуманная.</div>
       )}
 
       {state === 'load' && (
@@ -331,17 +352,36 @@ function MaterialyInner() {
         </div>
       )}
 
-      {state === 'ok' && (
+      {state === 'ok' && view === 'all' && (
+        <div className="mt-parts">
+          {PARTS.map((p) => <PartBlock partKey={p.key} key={p.key} />)}
+        </div>
+      )}
+
+      {state === 'ok' && view === 'home' && (
         <>
+          {!searchOn && (
+            !need.hasRoadmap ? (
+              <div className="mt-note">Карта появится после интервью. Пока можно искать своими словами.</div>
+            ) : pieces.length > 0 ? (
+              <div className="mt-pieces">
+                {pieces.map(({ it, snip }) => <PieceCard it={it} snip={snip} key={it.id} />)}
+              </div>
+            ) : (
+              <div className="mt-note">Подборка под твой шаг появится скоро.</div>
+            )
+          )}
+
+          <div className="mt-search-label">Найди своими словами</div>
           <div className="mt-search">
             <span className="mt-search-icon" aria-hidden>⌕</span>
             <input className="mt-search-input" type="search" value={q} onChange={(e) => setQ(e.target.value)}
-              placeholder="Своими словами: «не покупают»" aria-label="Поиск по материалам"
+              placeholder="Например: «не покупают»" aria-label="Поиск по материалам"
               enterKeyHint="search" />
             {q && <button type="button" className="mt-search-clear" onClick={() => setQ('')} aria-label="Очистить">×</button>}
           </div>
 
-          {searchOn ? (
+          {searchOn && (
             <div className="mt-results">
               {searching && !results && <div className="mt-hint">Ищу…</div>}
               {results && results.length === 0 && !searching && (
@@ -349,32 +389,12 @@ function MaterialyInner() {
               )}
               {results?.map((it) => <Card it={it} key={it.id} />)}
             </div>
-          ) : (
-            <>
-              <div className="mt-tabs" role="tablist">
-                <button type="button" role="tab" aria-selected={tab === 'need'}
-                  className={`mt-tab${tab === 'need' ? ' mt-tab-on' : ''}`} onClick={() => setTab('need')}>Мне нужно</button>
-                <button type="button" role="tab" aria-selected={tab === 'all'}
-                  className={`mt-tab${tab === 'all' ? ' mt-tab-on' : ''}`} onClick={() => setTab('all')}>Все</button>
-              </div>
-
-              {tab === 'need' && !need.hasRoadmap && (
-                <div className="mt-card mt-empty">
-                  <div className="mt-login-title">Карта появится после интервью</div>
-                  <div className="mt-login-sub">Когда маршрут будет готов, здесь останется только то, что нужно на твоём шаге. Пока смотри всё во вкладке «Все».</div>
-                </div>
-              )}
-
-              {tab === 'need' && need.hasRoadmap && (
-                <>
-                  {need.step && <div className="mt-hint">Твой шаг сейчас: <b>{need.step}</b></div>}
-                  {needParts.map((p) => <PartBlock partKey={p.key} collapsible={false} key={p.key} />)}
-                </>
-              )}
-
-              {tab === 'all' && PARTS.map((p) => <PartBlock partKey={p.key} collapsible key={p.key} />)}
-            </>
           )}
+
+          <button type="button" className="mt-all" onClick={() => goView('all')}>
+            <span>Все материалы</span>
+            <span className="mt-all-count">{items.length} →</span>
+          </button>
         </>
       )}
 
@@ -395,10 +415,53 @@ function MaterialyInner() {
         }
         .mt-wrap * { box-sizing: border-box; }
         .mt-top { margin-bottom: 16px; }
-        .mt-back { display: inline-block; text-decoration: none; color: var(--mt-muted); font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+        .mt-back { display: inline-block; text-decoration: none; background: none; border: none; padding: 0; cursor: pointer; font-family: inherit; color: var(--mt-muted); font-size: 13px; font-weight: 600; margin-bottom: 10px; }
         .mt-back:hover { color: var(--mt-accent); }
         .mt-brand { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 28px; letter-spacing: -0.025em; }
         .mt-sub { color: var(--mt-muted); font-size: 13px; margin-top: 3px; line-height: 1.4; }
+        .mt-step {
+          display: inline-block; margin-top: 8px; font-size: 12px; font-weight: 700; line-height: 1.35;
+          color: var(--mt-accent); background: var(--mt-accent-soft); padding: 4px 10px; border-radius: 999px;
+        }
+        .mt-note { color: var(--mt-muted); font-size: 14px; line-height: 1.45; margin: 4px 2px 22px; }
+
+        .mt-pieces { display: grid; gap: 10px; margin-bottom: 24px; }
+        .mt-piece {
+          display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: inherit;
+          background: var(--mt-surface); border: 1px solid var(--mt-line); border-radius: 16px; padding: 14px 15px;
+          transition: border-color .12s;
+        }
+        .mt-piece:hover { border-color: var(--mt-accent); }
+        .mt-piece:active { transform: translateY(1px); }
+        .mt-piece-why {
+          font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 16px;
+          line-height: 1.3; letter-spacing: -0.01em; text-wrap: pretty;
+        }
+        .mt-piece-src { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--mt-muted); }
+        .mt-piece-kind {
+          flex: 0 0 auto; font-size: 11px; font-weight: 700; background: var(--mt-accent-soft); color: var(--mt-accent);
+          padding: 2px 7px; border-radius: 999px;
+        }
+        .mt-piece-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+        .mt-piece-time {
+          flex: 0 0 auto; font-weight: 800; font-size: 11.5px; color: var(--mt-accent); font-variant-numeric: tabular-nums;
+        }
+        .mt-piece-text {
+          font-size: 13px; line-height: 1.45; color: var(--mt-muted);
+          border-left: 2px solid var(--mt-accent-soft); padding-left: 9px;
+          display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+        }
+        .mt-search-label {
+          font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+          color: var(--mt-muted); margin: 0 2px 8px;
+        }
+        .mt-all {
+          display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 18px;
+          background: none; border: 1px solid var(--mt-line); border-radius: 14px; padding: 14px 16px; cursor: pointer;
+          font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 15px; color: var(--mt-text);
+        }
+        .mt-all:hover { border-color: var(--mt-accent); }
+        .mt-all-count { color: var(--mt-accent); font-size: 14px; }
         .mt-demo {
           background: var(--mt-accent-soft); border-radius: 12px; padding: 10px 13px;
           font-size: 13px; margin-bottom: 14px; line-height: 1.4;
@@ -429,15 +492,6 @@ function MaterialyInner() {
           color: var(--mt-muted); font-size: 22px; line-height: 1; border-radius: 10px;
         }
 
-        .mt-tabs {
-          display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 14px;
-          background: oklch(0.93 0.006 75); border-radius: 12px;
-        }
-        .mt-tab {
-          border: none; background: none; cursor: pointer; font-family: 'Archivo', system-ui, sans-serif;
-          font-weight: 800; font-size: 14px; color: var(--mt-muted); padding: 10px 8px; border-radius: 9px;
-        }
-        .mt-tab-on { background: var(--mt-surface); color: var(--mt-text); box-shadow: 0 1px 3px oklch(0.16 0.015 55 / 0.08); }
         .mt-hint { color: var(--mt-muted); font-size: 13.5px; line-height: 1.45; margin: 0 2px 12px; }
         .mt-hint b { color: var(--mt-text); font-weight: 700; }
 
@@ -493,10 +547,6 @@ function MaterialyInner() {
           padding: 3px 8px; border-radius: 999px;
         }
         .mt-mat-locked .mt-kind { background: oklch(0.93 0.004 75); color: var(--mt-muted); }
-        .mt-frommap {
-          font-size: 11px; font-weight: 700; color: oklch(0.50 0.13 155); background: oklch(0.94 0.05 155);
-          padding: 3px 8px; border-radius: 999px;
-        }
         .mt-mat-row { display: flex; align-items: flex-start; gap: 10px; }
         .mt-mat-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
         .mt-mat-title {
@@ -510,18 +560,10 @@ function MaterialyInner() {
         .mt-mat-arr { flex: 0 0 auto; color: var(--mt-accent); font-size: 20px; line-height: 1.1; }
         .mt-mat-locked .mt-mat-arr { font-size: 13px; }
         .mt-snips { display: grid; gap: 6px; }
-        .mt-snips-head {
-          font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
-          color: oklch(0.50 0.13 155); margin: 0 2px -2px;
-        }
         .mt-snip {
           display: block; font-size: 12.5px; line-height: 1.45; color: var(--mt-text); text-decoration: none;
           background: var(--mt-bg); border-left: 3px solid var(--mt-accent-soft); border-radius: 4px 8px 8px 4px;
           padding: 8px 10px; cursor: pointer; transition: border-color .12s, background-color .12s;
-        }
-        .mt-why {
-          display: block; margin-bottom: 5px; font-size: 12px; line-height: 1.4; font-weight: 600;
-          color: var(--mt-muted);
         }
         .mt-results .mt-snip, .mt-part .mt-snip { background: oklch(0.985 0.004 75); }
         .mt-snip:hover { border-left-color: var(--mt-accent); }
@@ -538,7 +580,7 @@ function MaterialyInner() {
         }
         @keyframes mt-spin { to { transform: rotate(360deg); } }
         @media (prefers-reduced-motion: reduce) {
-          .mt-chev, .mt-mat, .mt-snip { transition: none; }
+          .mt-chev, .mt-mat, .mt-snip, .mt-piece { transition: none; }
           .mt-spinner { animation-duration: 2s; }
         }
       `}</style>
