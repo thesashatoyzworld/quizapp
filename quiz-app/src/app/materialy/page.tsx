@@ -137,13 +137,15 @@ function MaterialyInner() {
     setDemo(isDemo);
     // В демо обучение стартует само; ?tour=1 запускает, ?tour=reset начинает с нуля.
     const tp = takeTourParam();
+    // «Шаг пройден», не показанный до ухода со страницы: покажем, когда она загрузится.
+    let pendingToast = '';
     if (tp === 'reset') resetTourProgress(TOUR_PAGE);
     let prog = loadTourProgress(TOUR_PAGE);
     if (tp === '1' && prog?.finished) prog = null;
     if (!prog && (isDemo || tp)) prog = { done: [] };
     if (prog && !prog.finished) {
       if (prog.pendingToast) {
-        showToast(prog.pendingToast);
+        pendingToast = prog.pendingToast;
         prog = { ...prog, pendingToast: undefined };
         saveTourProgress(TOUR_PAGE, prog);
       }
@@ -168,6 +170,7 @@ function MaterialyInner() {
         setItems(data.items || []);
         setNeed(data.need);
         setState('ok');
+        if (pendingToast) showToast(pendingToast);
         trackSection('materialy', id);
       } catch {
         if (!stop) setState('guest');
