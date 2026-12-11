@@ -169,6 +169,7 @@ function MaterialyInner() {
         if (!data.identified) { setState('guest'); return; }
         setItems(data.items || []);
         setNeed(data.need);
+        if (data.demoTg) setTgId(data.demoTg);
         setState('ok');
         if (pendingToast) showToast(pendingToast);
         trackSection('materialy', id);

@@ -38,6 +38,9 @@ interface Need {
   picks: Pick[];
 }
 
+/** Owner's Telegram id, used only by the key-unlocked demo. */
+const DEMO_OWNER_TG = 788334680;
+
 const NO_NEED: Need = { hasRoadmap: false, step: '', parts: [], ids: [], query: '', picks: [] };
 
 /** Демо: 2 основных материала, выбранные руками под демо-шаг. */
@@ -121,10 +124,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: true, identified: false, items: [], need: NO_NEED });
     }
 
+    const demoOpen = demo && (process.env.NODE_ENV !== 'production' || demoKeyOk(request.nextUrl.searchParams.get('key')));
     const tiers: Record<string, number> = demo
-      ? (process.env.NODE_ENV !== 'production' || demoKeyOk(request.nextUrl.searchParams.get('key'))
-        ? { uroven: 3, opt: 1, sync: 0 }
-        : {})
+      ? (demoOpen ? { uroven: 3, opt: 1, sync: 0 } : {})
       : await tiersForTelegram(telegramId!);
 
     const q = (request.nextUrl.searchParams.get('q') ?? '').trim().slice(0, 120);
@@ -144,6 +146,9 @@ export async function GET(request: NextRequest) {
       success: true,
       identified: true,
       demo,
+      // The workshop library (kabinet.) identifies by ?tg=. The unlocked demo
+      // opens it as the owner, so the owner can check workshops from the preview.
+      demoTg: demoOpen ? DEMO_OWNER_TG : null,
       items: catalog().map((m) => card(m, openFor(m, tiers))),
       need,
     });
