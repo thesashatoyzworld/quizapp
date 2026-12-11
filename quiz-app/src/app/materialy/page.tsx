@@ -6,8 +6,10 @@ import { trackSection, trackMaterial } from '@/lib/cabinet-track';
 import { PARTS, type PartKey } from '@/content/materialy/parts';
 import { momentHref } from '@/lib/materialy/moment';
 
-// Раздел «Материалы». Первый экран открывает по одному: до 3 кусков записей
-// под шаг человека в карте (подбирает нейронка), поиск своими словами и
+// Раздел «Материалы». Первый экран открывает по одному: «Начни с этого»,
+// 1-2 основных материала целиком под шаг человека в карте (урок, воркшоп,
+// промпт, приложение; подбирает нейронка, куски созвонов сюда не идут),
+// поиск своими словами (там куски записей остаются) и
 // ссылка «Все материалы» на полный каталог по 8 частям метода 360
 // (?view=all, чтобы кнопка «назад» возвращала на первый экран). Список и
 // поиск приходят с сервера (/api/cabinet/materialy): приватных текстов в
@@ -27,11 +29,14 @@ interface Item {
   snippets?: Snip[];
 }
 
-/** кусок записи: s = секунда, на которую отматываем; why = почему этот кусок тебе (подбор под шаг) */
-interface Snip { t?: string; s?: number; text: string; why?: string }
+/** кусок записи: s = секунда, на которую отматываем */
+interface Snip { t?: string; s?: number; text: string }
+
+/** материал под шаг: why = зачем он тебе; t/s = место внутри, если подборщик его дал */
+interface Pick { id: string; why: string; t?: string; s?: number }
 
 interface Need {
-  hasRoadmap: boolean; step: string; query?: string; pieces?: Record<string, Snip>;
+  hasRoadmap: boolean; step: string; query?: string; picks?: Pick[];
 }
 
 /** Разделы кабинета, которые умеют открываться на куске (?t=, ?q=). */
@@ -162,10 +167,11 @@ function MaterialyInner() {
     return () => { clearTimeout(t); ctrl.abort(); };
   }, [q, tgId, demo]);
 
-  // Куски про шаг: до 3, сервер уже отсеял закрытые по тарифу.
-  const pieces = useMemo(() => Object.entries(need.pieces ?? {})
-    .map(([id, snip]) => ({ it: items.find((x) => x.id === id), snip }))
-    .filter((p): p is { it: Item; snip: Snip } => !!p.it && !p.it.locked), [need, items]);
+  // «Начни с этого»: 1-2 материала, сервер уже отсеял закрытые по тарифу.
+  const picks = useMemo(() => (need.picks ?? [])
+    .map((p) => ({ it: items.find((x) => x.id === p.id), pick: p }))
+    .filter((p): p is { it: Item; pick: Pick } => !!p.it && !p.it.locked)
+    .slice(0, 2), [need, items]);
 
   /** Адрес материала, открытого на куске: время, слова запроса, откуда пришли. */
   function hrefAt(it: Item, snip?: Snip, from: 'search' | 'need' = 'search'): string {
@@ -245,19 +251,19 @@ function MaterialyInner() {
     );
   }
 
-  /** Кусок про шаг: зачем он тебе крупно, откуда он мелко, сам кусок коротко. */
-  function PieceCard({ it, snip }: { it: Item; snip: Snip }) {
-    const jump = snip.s !== undefined && MOMENT_SECTIONS.includes(it.section);
+  /** Материал под шаг: зачем он тебе крупно, что это за материал мелко. */
+  function PickCard({ it, pick }: { it: Item; pick: Pick }) {
+    const at = pick.s !== undefined ? { t: pick.t, s: pick.s, text: '' } : undefined;
     return (
-      <a className="mt-piece" href={hrefAt(it, snip, 'need')}
-        onClick={(e) => { e.preventDefault(); open(it, snip, 'need'); }}>
-        {snip.why && <span className="mt-piece-why">{snip.why}</span>}
-        <span className="mt-piece-src">
-          <span className="mt-piece-kind">{it.kind}</span>
-          <span className="mt-piece-title">{it.title}</span>
-          {snip.t && <span className="mt-piece-time">{jump ? `\u25B6 ${snip.t}` : snip.t}</span>}
+      <a className="mt-pick" href={hrefAt(it, at, 'need')}
+        onClick={(e) => { e.preventDefault(); open(it, at, 'need'); }}>
+        {pick.why && <span className="mt-pick-why">{pick.why}</span>}
+        <span className="mt-pick-src">
+          <span className="mt-pick-kind">{it.kind}</span>
+          <span className="mt-pick-title">{it.title}</span>
+          <span className="mt-pick-arr" aria-hidden>›</span>
         </span>
-        <span className="mt-piece-text">{snip.text}</span>
+        {it.note && <span className="mt-pick-note">{it.note}</span>}
       </a>
     );
   }
@@ -363,10 +369,13 @@ function MaterialyInner() {
           {!searchOn && (
             !need.hasRoadmap ? (
               <div className="mt-note">Карта появится после интервью. Пока можно искать своими словами.</div>
-            ) : pieces.length > 0 ? (
-              <div className="mt-pieces">
-                {pieces.map(({ it, snip }) => <PieceCard it={it} snip={snip} key={it.id} />)}
-              </div>
+            ) : picks.length > 0 ? (
+              <>
+                <div className="mt-search-label">Начни с этого</div>
+                <div className="mt-picks">
+                  {picks.map(({ it, pick }) => <PickCard it={it} pick={pick} key={it.id} />)}
+                </div>
+              </>
             ) : (
               <div className="mt-note">Подборка под твой шаг появится скоро.</div>
             )
@@ -425,31 +434,28 @@ function MaterialyInner() {
         }
         .mt-note { color: var(--mt-muted); font-size: 14px; line-height: 1.45; margin: 4px 2px 22px; }
 
-        .mt-pieces { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 24px; }
-        .mt-piece {
-          display: flex; flex-direction: column; gap: 8px; min-width: 0; text-decoration: none; color: inherit;
-          background: var(--mt-surface); border: 1px solid var(--mt-line); border-radius: 16px; padding: 14px 15px;
+        .mt-picks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 26px; }
+        .mt-pick {
+          display: flex; flex-direction: column; gap: 9px; min-width: 0; text-decoration: none; color: inherit;
+          background: var(--mt-surface); border: 1px solid var(--mt-line); border-radius: 16px; padding: 15px 15px 14px;
           transition: border-color .12s;
         }
-        .mt-piece:hover { border-color: var(--mt-accent); }
-        .mt-piece:active { transform: translateY(1px); }
-        .mt-piece-why {
-          font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 16px;
-          line-height: 1.3; letter-spacing: -0.01em; text-wrap: pretty;
+        .mt-pick:hover { border-color: var(--mt-accent); }
+        .mt-pick:active { transform: translateY(1px); }
+        .mt-pick-why {
+          font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 17px;
+          line-height: 1.28; letter-spacing: -0.01em; text-wrap: pretty;
         }
-        .mt-piece-src { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--mt-muted); }
-        .mt-piece-kind {
+        .mt-pick-src { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; }
+        .mt-pick-kind {
           flex: 0 0 auto; font-size: 11px; font-weight: 700; background: var(--mt-accent-soft); color: var(--mt-accent);
           padding: 2px 7px; border-radius: 999px;
         }
-        .mt-piece-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-        .mt-piece-time {
-          flex: 0 0 auto; font-weight: 800; font-size: 11.5px; color: var(--mt-accent); font-variant-numeric: tabular-nums;
-        }
-        .mt-piece-text {
+        .mt-pick-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+        .mt-pick-arr { flex: 0 0 auto; color: var(--mt-accent); font-size: 20px; line-height: 1; font-weight: 700; }
+        .mt-pick-note {
           font-size: 13px; line-height: 1.45; color: var(--mt-muted);
-          border-left: 2px solid var(--mt-accent-soft); padding-left: 9px;
-          display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }
         .mt-search-label {
           font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
@@ -580,7 +586,7 @@ function MaterialyInner() {
         }
         @keyframes mt-spin { to { transform: rotate(360deg); } }
         @media (prefers-reduced-motion: reduce) {
-          .mt-chev, .mt-mat, .mt-snip, .mt-piece { transition: none; }
+          .mt-chev, .mt-mat, .mt-snip, .mt-pick { transition: none; }
           .mt-spinner { animation-duration: 2s; }
         }
       `}</style>

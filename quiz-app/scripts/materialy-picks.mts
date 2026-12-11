@@ -1,20 +1,22 @@
-// «Про твой шаг» в /materialy: ключевые слова собирают ~25 кандидатов из всех
-// записей, нейронка выбирает 3 куска, которые помогут сделать задачи этой
-// недели, и пишет к каждому строку «почему это тебе». Считаем один раз на
-// смену шага/задач (отпечаток запроса), не на каждый показ страницы.
+// «Начни с этого» в /materialy: ключевые слова собирают ~15 основных
+// материалов целиком (уроки курса, «Формула», воркшопы, промпты, приложения;
+// созвоны и разборы сюда не идут, они вспомогательные), плюс всегда материалы
+// из ссылок задач недели. Нейронка выбирает 1-2 под шаг и задачи этой недели
+// и пишет к каждому строку «зачем тебе это». Считаем один раз на смену
+// шага/задач (отпечаток запроса), не на каждый показ страницы.
 //
 // Нейронка: локальный claude CLI по подписке. ANTHROPIC_API_KEY из .env.local
 // в процесс claude не передаём: с ним CLI списывает платный API.
 //
-//   node --env-file=.env.local node_modules/.bin/tsx --tsconfig tsconfig.json scripts/materialy-picks.mts [--only <slug|telegramId>] [--force] [--dry]
+//   node --env-file=.env.local node_modules/.bin/tsx --tsconfig tsconfig.json scripts/materialy-picks.mts [--only <slug|telegramId>] [--force] [--dry] [--eval <file>]
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prisma } from '@/lib/prisma';
 import { tiersForTelegram } from '@/lib/kb/tier';
-import { candidates, openFor, pieceAt, type Candidate } from '@/lib/materialy/catalog';
-import { NEED_INCLUDE, needOf, queryHash, type Pick } from '@/lib/materialy/need';
+import { mainCandidates, openFor, type MainCandidate } from '@/lib/materialy/catalog';
+import { NEED_INCLUDE, linkedIds, needOf, queryHash, type Pick } from '@/lib/materialy/need';
 
 const MODEL = 'sonnet';
 const CONCURRENCY = 2;
@@ -64,50 +66,53 @@ function claude(prompt: string): Promise<{ text: string; ms: number }> {
 }
 
 function promptFor(p: {
-  name: string; step: string; stepEvidence: string; tasks: { title: string; why: string | null }[]; cands: Candidate[];
+  name: string; step: string; stepEvidence: string; tasks: { title: string; why: string | null }[]; cands: MainCandidate[];
 }): string {
   const tasks = p.tasks.map((t) => `- ${t.title}${t.why ? `\n  зачем: ${t.why}` : ''}`).join('\n') || '- (задач на неделю нет)';
-  const list = p.cands.map((c, i) => `[${i + 1}] ${c.kind} «${c.materialTitle}»${c.t ? ` · ${c.t}` : ''}\n${c.text}`).join('\n\n');
-  return `Ты помогаешь ученику Саши Тойза (курс про личный бренд и контент «360») найти в записях кабинета куски, которые помогут сделать задачи ЭТОЙ недели.
+  const list = p.cands.map((c, i) => [
+    `[${i + 1}] ${c.kind} «${c.title}»${c.linked ? ' (на него ссылается задача недели)' : ''}`,
+    `О чём: ${c.note || '(нет подписи)'}`,
+    c.headings ? `Блоки: ${c.headings}` : '',
+    c.snippet ? `Кусок по словам задачи: ${c.snippet}` : '',
+  ].filter(Boolean).join('\n')).join('\n\n');
+  return `Ты помогаешь ученику Саши Тойза (курс про личный бренд и контент «360») выбрать, с чего начать на этой неделе в кабинете материалов.
 
 Ученик: ${p.name}
 Текущая ступень карты: ${p.step || '(не указана)'}${p.stepEvidence ? `\nЧем подтверждается ступень: ${p.stepEvidence}` : ''}
 Задачи этой недели:
 ${tasks}
 
-Ниже ${p.cands.length} кусков из записей (уроки, разборы, групповые созвоны, воркшопы). Их нашли по совпадению слов, поэтому большинство мимо.
+Ниже ${p.cands.length} основных материалов кабинета целиком: уроки курса «Новый уровень контента», «Формула вирусного контента», воркшопы, промпты, приложения. Их нашли по совпадению слов, поэтому часть мимо.
 
 ${list}
 
-Выбери до 3 кусков, которые реально помогут сделать задачи этой недели. Правила:
-- Лучше всего: кусок созвона, где разбирали самого ученика (${p.name}) именно по этой теме.
-- Дальше: объяснение Саши, как делать то, что стоит в задаче (метод, шаги, пример текста).
-- Чужая личная история подходит, только если это та же ситуация и из неё понятно, что делать.
-- Отбрасывай случайные совпадения слов («облако» в смысле хостинга при задаче про облако смыслов, «папка» на компьютере и т.п.), общие слова о мотивации и куски, где тема упомянута мимоходом.
-- Куски из разных материалов. Если подходят меньше трёх, верни меньше. Если ни один не помогает, верни [].
+Выбери 1-2 материала, которые человек откроет первыми, чтобы сделать задачи этой недели и продвинуться по ступени. Правила:
+- Материал целиком должен быть про то, что ему сейчас делать (метод, шаги, инструмент), а не упоминать тему мимоходом.
+- Материал, на который ссылается задача недели, бери, если он правда про эту задачу.
+- Отбрасывай случайные совпадения слов и материалы про другой этап (например, монтаж, когда задача собрать оффер).
+- Два материала должны дополнять друг друга, а не повторять. Если хорошо подходит только один, верни один. Если ни один не помогает, верни [].
 
-Для каждого выбранного напиши why: одна строка, обращаясь к ученику на «ты», до 90 знаков, по-русски, простыми словами, что именно он отсюда возьмёт для своей задачи. Без длинного тире, без кавычек-ёлочек вокруг всей строки, без слов «этот фрагмент». «Твой» пиши, только если кусок правда про самого ученика (его созвон, его оффер), чужой пример так не называй.
-
-quote: первые 6-10 слов самого полезного места в этом куске, дословно, как в тексте (с него начнём показ и запись).
+Для каждого напиши why: одна строка к ученику на «ты», до 90 знаков, по-русски, простыми словами: что он отсюда возьмёт для своей задачи. Без длинного тире, без кавычек-ёлочек вокруг строки, без слов «этот материал», «данный урок». Не пересказывай название.
 
 Ответ: только JSON-массив без пояснений и без markdown, например:
-[{"n": 4, "why": "Тут Саша по шагам собирает оффер на консультацию, сделай так же", "quote": "Каждый этап формулируется через желание, а закрывается"}]`;
+[{"n": 3, "why": "Тут оффер собирается по шагам: обещание, путь, цена. Собери свой так же"}]`;
 }
 
-function parsePicks(text: string, n: number): { n: number; why: string; quote: string }[] {
+function parsePicks(text: string, n: number): { n: number; why: string }[] {
   const m = text.match(/\[[\s\S]*\]/);
   if (!m) throw new Error(`no JSON array: ${text.slice(0, 200)}`);
-  const arr = JSON.parse(m[0]) as { n: unknown; why: unknown; quote: unknown }[];
+  const arr = JSON.parse(m[0]) as { n: unknown; why: unknown }[];
   if (!Array.isArray(arr)) throw new Error('not an array');
-  const out: { n: number; why: string; quote: string }[] = [];
+  const out: { n: number; why: string }[] = [];
   for (const x of arr) {
     const k = Number(x?.n);
     if (!Number.isInteger(k) || k < 1 || k > n || out.some((o) => o.n === k)) continue;
-    let why = String(x?.why ?? '').replace(/[—–]/g, ',').replace(/\s+/g, ' ').trim();
-    if (why.length > 110) why = `${why.slice(0, 107).replace(/\s\S*$/, '')}…`;
-    out.push({ n: k, why, quote: String(x?.quote ?? '') });
+    let why = String(x?.why ?? '').replace(/[—–]/g, ',').replace(/[«»]/g, '').replace(/\s+/g, ' ').trim();
+    if (!why) continue;
+    if (why.length > 100) why = `${why.slice(0, 97).replace(/\s\S*$/, '')}…`;
+    out.push({ n: k, why });
   }
-  return out;
+  return out.slice(0, 2);
 }
 
 const roadmaps = await prisma.roadmap.findMany({
@@ -124,7 +129,10 @@ if (!dry && auth !== 'claude.ai') {
 }
 
 const started = Date.now();
-let done = 0; let skipped = 0; let failed = 0; let quoteMiss = 0;
+let done = 0; let skipped = 0; let failed = 0;
+// --eval <файл>: записать шаг, задачи и подбор по каждому человеку для проверки глазами.
+const evalPath = argv.includes('--eval') ? argv[argv.indexOf('--eval') + 1] : null;
+const evalOut: string[] | null = evalPath ? [] : null;
 
 async function one(r: (typeof list)[number]): Promise<void> {
   const tid = r.telegramId!;
@@ -136,16 +144,16 @@ async function one(r: (typeof list)[number]): Promise<void> {
   if (row && row.queryHash === hash && !force) { console.log(`= ${r.slug}: без изменений`); skipped++; return; }
 
   const name = r.clientName;
-  const boost = [name.split(/\s+/)[0], r.username ?? ''].filter(Boolean);
-  const cands = candidates(base.query, (m) => allOpen || openFor(m, tiers), 25, 3, boost);
-  let picks: Pick[] = [];
+  const linked = linkedIds(base.now);
+  const cands = mainCandidates(base.query, (m) => allOpen || openFor(m, tiers), 15, linked);
+  const picks: Pick[] = [];
   let ms = 0;
   if (cands.length) {
     const prompt = promptFor({
       name, step: base.step?.title ?? '', stepEvidence: base.step?.evidence ?? '',
       tasks: base.now.map((t) => ({ title: t.title, why: t.why })), cands,
     });
-    let chosen: { n: number; why: string; quote: string }[] | null = null;
+    let chosen: { n: number; why: string }[] | null = null;
     for (let attempt = 1; attempt <= 2 && !chosen; attempt++) {
       try {
         const res = await claude(prompt);
@@ -156,21 +164,21 @@ async function one(r: (typeof list)[number]): Promise<void> {
       }
     }
     if (!chosen) { failed++; return; }
-    const seen = new Set<string>();
-    for (const c of chosen) {
-      const cand = cands[c.n - 1];
-      if (seen.has(cand.id) || picks.length >= 3) continue; // один кусок на материал: карточка показывает один
-      seen.add(cand.id);
-      const at = pieceAt(cand.chunk, c.quote);
-      if (!at) quoteMiss++;
-      const snip = at ?? { ...(cand.t !== undefined ? { t: cand.t, s: cand.s } : {}), text: cand.snip };
-      picks.push({ id: cand.id, ...snip, why: c.why });
-    }
+    for (const c of chosen) picks.push({ id: cands[c.n - 1].id, why: c.why });
   }
 
-  console.log(`\n+ ${r.slug} (${tid}) · доступ ${JSON.stringify(tiers)} · ${cands.length} кандидатов · ${(ms / 1000).toFixed(1)}s\n  шаг: ${base.step?.title ?? ''}\n  неделя: ${base.now.map((t) => t.title).join(' | ')}`);
-  for (const p of picks) console.log(`  → ${p.id} [${p.t ?? ''}] ${p.why}\n      ${p.text.slice(0, 150)}`);
+  console.log(`\n+ ${r.slug} (${tid}) · доступ ${JSON.stringify(tiers)} · ${cands.length} кандидатов (${linked.length} из ссылок) · ${(ms / 1000).toFixed(1)}s\n  шаг: ${base.step?.title ?? ''}\n  неделя: ${base.now.map((t) => t.title).join(' | ')}`);
+  for (const p of picks) console.log(`  → ${p.id} · ${p.why}`);
   if (!picks.length) console.log('  (ничего не подошло)');
+  if (evalOut) {
+    evalOut.push([
+      `## ${r.slug} (${name})`,
+      `шаг: ${base.step?.title ?? '(нет)'}`,
+      `неделя: ${base.now.map((t) => t.title).join(' | ') || '(нет задач)'}`,
+      `кандидаты: ${cands.map((c) => `${c.id}${c.linked ? '*' : ''}`).join(', ')}`,
+      ...(picks.length ? picks.map((p) => `→ ${p.id} · ${p.why}`) : ['→ (ничего)']),
+    ].join('\n'));
+  }
 
   if (!dry) {
     await prisma.materialyPick.upsert({
@@ -187,5 +195,6 @@ await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
   while (queue.length) await one(queue.shift()!);
 }));
 
-console.log(`\ndone ${done} · skipped ${skipped} · failed ${failed} · quote not found ${quoteMiss} · ${((Date.now() - started) / 1000).toFixed(0)}s`);
+console.log(`\ndone ${done} · skipped ${skipped} · failed ${failed} · ${((Date.now() - started) / 1000).toFixed(0)}s`);
+if (evalPath && evalOut) writeFileSync(evalPath, `${evalOut.join('\n\n')}\n`);
 await prisma.$disconnect();

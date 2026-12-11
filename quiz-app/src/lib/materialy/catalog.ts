@@ -32,6 +32,8 @@ export interface Material {
   lockedNote: string;
   /** то, по чему ищем, кроме текста: заголовки блоков, теги */
   meta: string;
+  /** заголовки блоков материала (для подборщика «Начни с этого») */
+  headings: string[];
 }
 
 const WORKSHOPS_HOST = 'https://kabinet.thesashatoyz.com';
@@ -106,11 +108,12 @@ export function catalog(): Material[] {
       access: e.access,
       lockedNote: LOCKED_NOTE[e.section] ?? LOCKED_T23,
       meta: [e.note, ...e.headings, ...(tags.get(e.slug) ?? [])].join(' \n '),
+      headings: e.headings,
     });
   }
 
   const potokAccess = map.find((e) => e.section === 'potok')?.access ?? [];
-  const apps: Omit<Material, 'kind' | 'parts' | 'section' | 'slug' | 'lockedTitle'>[] = [
+  const apps: Omit<Material, 'kind' | 'parts' | 'section' | 'slug' | 'lockedTitle' | 'headings'>[] = [
     {
       id: 'app:/optimizator', title: 'Оптимизатор рилсов', href: '/optimizator',
       note: 'Вставляешь текст рилса до съёмки: есть ли спрос, досмотрят ли, 3 главные правки.',
@@ -140,7 +143,7 @@ export function catalog(): Material[] {
     },
   ];
   for (const a of apps) {
-    out.push({ ...a, lockedTitle: a.title, kind: 'приложение', parts: MATERIAL_PARTS[a.id] ?? ['kontent'], section: 'app', slug: a.href });
+    out.push({ ...a, lockedTitle: a.title, kind: 'приложение', parts: MATERIAL_PARTS[a.id] ?? ['kontent'], section: 'app', slug: a.href, headings: [] });
   }
 
   // Порядок курса: раздел, затем порядок внутри карты (созвоны там новые сверху).
@@ -408,92 +411,26 @@ export function search(q: string, limit = 10, canSee: (m: Material) => boolean =
   return out.slice(0, limit);
 }
 
-/**
- * «Мне нужно»: самый подходящий кусок записи под шаг человека, по одному на
- * материал. Только куски со временем (есть куда отмотать). Слова весят по
- * редкости: «продукт» и «клиент» есть почти везде, «оффер» и «цена» нет.
- * Показываем несколько лучших на всю вкладку, а не кусок в каждой карточке:
- * слабое совпадение шагу не помогает.
- */
-export function pieces(q: string, ids: Set<string>, max = 6): Map<string, Snip> {
-  const groups = queryStems(q);
-  const out = new Map<string, Snip>();
-  if (!groups.length) return out;
-  const all = chunks();
-  const df = groups.map(() => 0);
-  const found = all.map((c) => {
-    const f = hits(c.words, groups);
-    f.forEach((i) => { df[i] += 1; });
-    return f;
-  });
-  const idf = df.map((d) => Math.log(all.length / (d + 1)));
-  const best = new Map<string, { c: Chunk; score: number; n: number }>();
-  all.forEach((c, k) => {
-    if (!ids.has(c.id) || !c.tl || found[k].size < Math.min(2, groups.length)) return;
-    const score = [...found[k]].reduce((sum, i) => sum + idf[i], 0);
-    const b = best.get(c.id);
-    if (!b || score > b.score) best.set(c.id, { c, score, n: found[k].size });
-  });
-  const top = [...best.entries()].sort((a, b) => b[1].score - a[1].score);
-  const bar = Math.max(PIECE_MIN, (top[0]?.[1].score ?? 0) * 0.6);
-  for (const [id, b] of top.slice(0, max)) {
-    if (b.score < bar) break;
-    const rank = [...found[all.indexOf(b.c)]].sort((x, y) => idf[y] - idf[x]).map((i) => groups[i]);
-    out.set(id, toSnip(b.c, groups, rank));
-  }
-  return out;
-}
+/** Разделы с основными материалами: созвоны и разборы вспомогательные, на первый экран не идут. */
+export const MAIN_SECTIONS = ['kurs', 'formula', 'workshops', 'prompty', 'app', 'neyronki'];
 
-/** Ниже этой суммы редкостей совпадение случайное. */
-const PIECE_MIN = 6;
-
-export interface Candidate {
+export interface MainCandidate {
   id: string;
-  materialTitle: string;
   kind: Kind;
-  t?: string;
-  s?: number;
-  /** ~500 знаков вокруг совпадения, по границам слов: это читает нейронка */
-  text: string;
-  /** короткий кусок для карточки (как в поиске) */
-  snip: string;
-  /** номер куска в chunks(): по нему pieceAt() переносит кусок на цитату */
-  chunk: number;
-}
-
-/**
- * Кусок карточки, начиная с цитаты, которую нейронка назвала самым полезным
- * местом: и текст, и время отмотки встают на неё. null = цитаты в куске нет
- * (нейронка перефразировала), тогда остаётся кусок по совпадению слов.
- */
-export function pieceAt(chunk: number, quote: string): Snip | null {
-  const c = chunks()[chunk];
-  const q = norm(quote).replace(/[«»"“”…]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!c || q.length < 12) return null;
-  // Ищем по тексту без кавычек и лишних пробелов, но помним смещения в исходном.
-  const map: number[] = [];
-  let flat = '';
-  const low = norm(c.text);
-  for (let i = 0; i < low.length; i++) {
-    const ch = /[«»"“”…]/.test(low[i]) || /\s/.test(low[i]) ? ' ' : low[i];
-    if (ch === ' ' && flat.endsWith(' ')) continue;
-    flat += ch; map.push(i);
-  }
-  const k = flat.indexOf(q.slice(0, 60));
-  if (k < 0) return null;
-  const at = map[k];
-  const to = Math.min(c.text.length, at + 240);
-  let text = c.text.slice(at, to).trim();
-  if (to < c.text.length) text = `${text.replace(/\s\S*$/, '')}…`;
-  if (at > 0) text = `…${text}`;
-  const sec = momentOf(c, at);
-  return { ...(sec !== undefined ? { t: fmtTime(sec), s: sec } : {}), text };
+  title: string;
+  note: string;
+  /** заголовки блоков, до ~300 знаков */
+  headings: string;
+  /** лучший кусок текста под запрос (~400 знаков), пусто = совпало только название/подпись */
+  snippet: string;
+  /** задача недели ссылается на этот материал */
+  linked: boolean;
 }
 
 /** Окно ~size знаков вокруг at, границы по пробелу: слово не рвём. */
-function windowAround(text: string, at: number, size = 520): string {
+function windowAround(text: string, at: number, size = 420): string {
   if (text.length <= size + 80) return text;
-  let from = Math.max(0, Math.min(at - 150, text.length - size));
+  let from = Math.max(0, Math.min(at - 120, text.length - size));
   let to = Math.min(text.length, from + size);
   if (from > 0) from = text.indexOf(' ', from) + 1 || from;
   if (to < text.length) { const sp = text.lastIndexOf(' ', to); if (sp > from) to = sp; }
@@ -501,18 +438,16 @@ function windowAround(text: string, at: number, size = 520): string {
 }
 
 /**
- * Кандидаты для подборщика кусков «Про твой шаг» (scripts/materialy-picks.mts):
- * ключевые слова только собирают широкий круг, решает нейронка. Все материалы
- * с текстом (уроки, разборы, созвоны, нейронки, воркшопы, формула), не больше
- * perMaterial кусков на материал, слова весят по редкости.
- * boost: слова (имя человека), кусок с которыми поднимаем: свои созвоны важнее.
+ * Кандидаты для «Начни с этого» (scripts/materialy-picks.mts): основные
+ * материалы целиком, по одной записи на материал. Ключевые слова только
+ * собирают круг, решает нейронка. Слова весят по редкости: «контент» есть
+ * везде, «оффер» нет. Материалы из ссылок задач недели идут всегда и первыми.
  */
-export function candidates(
-  q: string, canSee: (m: Material) => boolean = () => true, max = 25, perMaterial = 3, boost: string[] = [],
-): Candidate[] {
+export function mainCandidates(
+  q: string, canSee: (m: Material) => boolean = () => true, max = 15, linkedIds: string[] = [],
+): MainCandidate[] {
   const groups = queryStems(q);
-  if (!groups.length) return [];
-  const byId = new Map(catalog().map((m) => [m.id, m]));
+  const mains = catalog().filter((m) => MAIN_SECTIONS.includes(m.section) && canSee(m));
   const all = chunks();
   const df = groups.map(() => 0);
   const found = all.map((c) => {
@@ -521,41 +456,42 @@ export function candidates(
     return f;
   });
   const idf = df.map((d) => Math.log(all.length / (d + 1)));
-  const boostStems = boost.map((w) => norm(w)).filter((w) => w.length >= 3).map(stem);
-  const scored: { k: number; score: number }[] = [];
+  const sum = (f: Set<number>) => [...f].reduce((s, i) => s + idf[i], 0);
+
+  const best = new Map<string, { k: number; score: number; count: number }>();
   all.forEach((c, k) => {
-    const m = byId.get(c.id);
-    if (!m || !canSee(m) || !found[k].size) return;
-    // Одно слово засчитываем, только если оно редкое: «контент» есть везде.
-    const sum = [...found[k]].reduce((s, i) => s + idf[i], 0);
-    if (found[k].size < 2 && sum < 4) return;
-    const own = boostStems.length && c.words.some((w) => boostStems.some((b) => w.startsWith(b))) ? 3 : 0;
-    scored.push({ k, score: sum + own });
+    if (!found[k].size) return;
+    const sc = sum(found[k]);
+    const b = best.get(c.id) ?? { k, score: 0, count: 0 };
+    if (sc > b.score) { b.k = k; b.score = sc; }
+    if (sc >= 4) b.count += 1;
+    best.set(c.id, b);
   });
-  scored.sort((a, b) => b.score - a.score);
-  // Созвонов больше всего текста: без потолка они вытесняют уроки и разборы.
-  const kindCap = Math.ceil(max / 2);
-  const per = new Map<string, number>();
-  const perKind = new Map<string, number>();
-  const out: Candidate[] = [];
-  for (const { k } of scored) {
-    if (out.length >= max) break;
-    const c = all[k];
-    const n = per.get(c.id) ?? 0;
-    const kind = byId.get(c.id)!.kind;
-    if (n >= perMaterial || (perKind.get(kind) ?? 0) >= kindCap) continue;
-    per.set(c.id, n + 1);
-    perKind.set(kind, (perKind.get(kind) ?? 0) + 1);
-    const rank = [...found[k]].sort((x, y) => idf[y] - idf[x]).map((i) => groups[i]);
-    const snip = toSnip(c, groups, rank);
-    let at = -1;
-    for (const g of rank) { at = firstMatch(c.text, [g]); if (at >= 0) break; }
-    const m = byId.get(c.id)!;
-    out.push({
-      id: c.id, materialTitle: m.title, kind: m.kind,
-      ...(snip.t !== undefined ? { t: snip.t, s: snip.s } : {}),
-      text: windowAround(c.text, Math.max(0, at)), snip: snip.text, chunk: k,
-    });
-  }
-  return out;
+
+  const scored = mains.map((m) => {
+    const b = best.get(m.id);
+    const inTitle = sum(hits(words(m.title), groups));
+    const inMeta = sum(hits(words(m.meta), groups));
+    // Лучший кусок + тема, которая проходит через материал, + название и блоки.
+    const score = (b?.score ?? 0) + Math.min(b?.count ?? 0, 8) * 0.4 + inTitle * 1.2 + inMeta * 0.6;
+    return { m, b, score, linked: linkedIds.includes(m.id) };
+  });
+  const picked = [
+    ...scored.filter((x) => x.linked),
+    ...scored.filter((x) => !x.linked && x.score > 0).sort((a, b) => b.score - a.score),
+  ].slice(0, Math.max(max, scored.filter((x) => x.linked).length));
+
+  return picked.map(({ m, b, linked }) => {
+    let snippet = '';
+    if (b) {
+      const c = all[b.k];
+      const rank = [...found[b.k]].sort((x, y) => idf[y] - idf[x]).map((i) => groups[i]);
+      let at = -1;
+      for (const g of rank) { at = firstMatch(c.text, [g]); if (at >= 0) break; }
+      snippet = windowAround(c.text, Math.max(0, at));
+    }
+    let headings = m.headings.map((h) => h.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' · ');
+    if (headings.length > 300) headings = `${headings.slice(0, 297).replace(/\s\S*$/, '')}…`;
+    return { id: m.id, kind: m.kind, title: m.title, note: m.note.slice(0, 220), headings, snippet, linked };
+  });
 }

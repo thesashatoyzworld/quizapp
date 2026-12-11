@@ -3,8 +3,8 @@ import { demoKeyOk } from '@/lib/demo-key';
 import { verifyInitData, verifySession, SESSION_COOKIE } from '@/lib/telegram-login';
 import { prisma } from '@/lib/prisma';
 import { tiersForTelegram } from '@/lib/kb/tier';
-import { catalog, openFor, search, type Material, type Snip } from '@/lib/materialy/catalog';
-import { NEED_INCLUDE, needOf, queryHash, type Pick } from '@/lib/materialy/need';
+import { catalog, openFor, search, type Material } from '@/lib/materialy/catalog';
+import { NEED_INCLUDE, linkedIds, needOf, queryHash, type Pick } from '@/lib/materialy/need';
 import { type PartKey } from '@/content/materialy/parts';
 
 export const runtime = 'nodejs';
@@ -32,37 +32,27 @@ interface Need {
   step: string;
   parts: PartKey[];
   ids: string[];
-  /** шаг и задачи недели одной строкой: по ней ищем куски «Про твой шаг» */
+  /** шаг и задачи недели одной строкой */
   query: string;
-  /** материал → кусок записи про шаг и почему он тебе (только открытые, до 3) */
-  pieces: Record<string, Snip & { why: string }>;
+  /** «Начни с этого»: 1-2 основных материала под шаг и зачем они тебе (только открытые) */
+  picks: Pick[];
 }
 
-/** Подбор нейронки на сегодняшний шаг, если он свежий (scripts/materialy-picks.mts). */
-interface NeedRaw extends Omit<Need, 'pieces'> { picks: Pick[] }
+const NO_NEED: Need = { hasRoadmap: false, step: '', parts: [], ids: [], query: '', picks: [] };
 
-const NO_NEED: Need = { hasRoadmap: false, step: '', parts: [], ids: [], query: '', pieces: {} };
-
-/** Демо: 3 куска, выбранные руками из настоящих кандидатов под демо-шаг. */
+/** Демо: 2 основных материала, выбранные руками под демо-шаг. */
 const DEMO_PICKS: Pick[] = [
   {
-    id: 'sozvony:2026-08-03', t: '18:07', s: 1087,
-    text: '…Ясно видишь, что мешает; понимаешь, куда направить фокус Снятие страха «Это не продающая сессия, а отдельный продукт. Если увижу, что вам не нужно, даже не предложу» Доказательства Кто его клиенты, как проходит, стоимость, форма…',
-    why: 'Саша по пунктам собирает оффер на консультацию: результат, снятие страха, цена',
+    id: 'workshops:soldout',
+    why: 'Оффер по шагам: обещание, путь, цена, гарантия. Собери свой по этой схеме',
   },
   {
     id: 'workshops:vashi-10-pokupateley',
-    text: 'Думаем о лидах К продукту Думаем о клиентах От продукта Посмотрите на два разных оффера: К продукту Этот шаблон оффера позволит вам продать 100 людям за $2000 / месяц не проводя созвоны. От продукта Этот шаблон оффера принёс мне 40+…',
-    why: 'Два шаблона оффера рядом: возьми один и подставь свой продукт',
-  },
-  {
-    id: 'workshops:zayavki',
-    text: 'Лучший кастдев — выставленный счёт. Прежде чем снимать рилсы и сторис про продукт публично — тестируем приватно. Альтернатива — вытащить человека на созвон / стратегическую сессию. Мало трафика — желательно звать на созвоны. Есть трафик и…',
-    why: 'Как проверить цену до запуска: позвать на созвон и выставить счёт трём людям',
+    why: 'Два шаблона оффера и как продать первым покупателям без большого блога',
   },
 ];
 
-const DEMO_NEED: NeedRaw = {
+const DEMO_NEED: Need = {
   hasRoadmap: true,
   step: 'Собрать оффер на свой продукт',
   parts: ['produkt', 'prodazhi', 'kontent'],
@@ -71,22 +61,16 @@ const DEMO_NEED: NeedRaw = {
   picks: DEMO_PICKS,
 };
 
-/**
- * «Про твой шаг»: до 3 кусков, которые нейронка выбрала под шаг человека.
- * Закрытые смотрящему выкидываем. Часть материала с куском добавляем во
- * вкладку, если её там нет: иначе карточку с куском не видно.
- */
-function withPieces(need: NeedRaw, tiers: Record<string, number>): Need {
-  const { picks, ...rest } = need;
-  const out: Need = { ...rest, parts: [...rest.parts], pieces: {} };
+/** Подбор: только открытые смотрящему, не больше 2, без повторов. */
+function openPicks(need: Need, tiers: Record<string, number>): Need {
   const byId = new Map(catalog().map((m) => [m.id, m]));
-  for (const p of picks) {
-    const m = byId.get(p.id);
-    if (!m || !openFor(m, tiers) || out.pieces[p.id] || Object.keys(out.pieces).length >= 3) continue;
-    out.pieces[p.id] = { ...(p.t !== undefined ? { t: p.t, s: p.s } : {}), text: p.text, why: p.why };
-    if (!m.parts.some((x) => out.parts.includes(x))) out.parts.push(m.parts[0]);
+  const picks: Pick[] = [];
+  for (const p of need.picks) {
+    const m = byId.get(p?.id);
+    if (!m || !openFor(m, tiers) || picks.some((x) => x.id === p.id) || picks.length >= 2) continue;
+    picks.push({ id: p.id, why: String(p.why ?? ''), ...(p.t !== undefined ? { t: p.t, s: p.s } : {}) });
   }
-  return out;
+  return { ...need, picks };
 }
 
 function viewerId(request: NextRequest): number | null {
@@ -97,51 +81,22 @@ function viewerId(request: NextRequest): number | null {
   return verifySession(request.cookies.get(SESSION_COOKIE)?.value, process.env.SESSION_SECRET || botToken);
 }
 
-/** Подпись ссылки в карте = полное название материала из карты материалов. */
-function sameTitle(label: string, m: Material): boolean {
-  return label.endsWith(m.title.replace(/^Формула · /, ''));
-}
-
-/** Ссылка задачи карты → материал: по подписи, иначе по адресу (?open=, ?p=, /w/<slug>). */
-function linkedIds(tasks: { linkUrl: string | null; linkLabel: string | null }[]): string[] {
-  const all = catalog();
-  const out = new Set<string>();
-  for (const t of tasks) {
-    // Подпись точнее адреса: у промптов один адрес /prompty на всех.
-    let hit = t.linkLabel ? all.find((m) => sameTitle(t.linkLabel!, m)) : undefined;
-    if (!hit && t.linkUrl) {
-      try {
-        const u = new URL(t.linkUrl, 'https://world.thesashatoyz.com');
-        const key = u.searchParams.get('open') ?? u.searchParams.get('p');
-        hit = all.find((m) => {
-          const h = new URL(m.href, 'https://world.thesashatoyz.com');
-          const hKey = h.searchParams.get('open') ?? h.searchParams.get('p');
-          // Ссылка на раздел целиком (/prompty, /formula) материал не называет.
-          return h.pathname === u.pathname && (key ? hKey === key : !hKey);
-        });
-      } catch { /* битая ссылка */ }
-    }
-    if (hit) out.add(hit.id);
-  }
-  return [...out];
-}
-
 /**
  * «Мне нужно»: часть текущей ступени + части задач ближайшей открытой недели +
  * материалы из их ссылок. Все открытые задачи месяца брать нельзя: они
  * покрывают 5-6 частей из 8, и вкладка превращается во «Все».
  */
-async function needFor(telegramId: number, tiers: Record<string, number>): Promise<NeedRaw> {
+async function needFor(telegramId: number, tiers: Record<string, number>): Promise<Need> {
   const roadmap = await prisma.roadmap.findFirst({
     where: { telegramId: BigInt(telegramId), clientVisible: true, archived: false },
     include: NEED_INCLUDE,
   });
-  if (!roadmap || (roadmap.steps.length === 0 && roadmap.tasks.length === 0)) return { ...NO_NEED, picks: [] };
+  if (!roadmap || (roadmap.steps.length === 0 && roadmap.tasks.length === 0)) return NO_NEED;
 
   const { step, now, parts, query } = needOf(roadmap);
-  // Куски подбирает нейронка раз на смену шага (scripts/materialy-picks.mts).
-  // Подбор под старый шаг не показываем, и по словам не добираем: шум хуже,
-  // чем ничего.
+  // Материалы подбирает нейронка раз на смену шага (scripts/materialy-picks.mts).
+  // Подбор под старый шаг (и старые строки с кусками созвонов) не показываем,
+  // и по словам не добираем: шум хуже, чем ничего.
   const row = query
     ? await prisma.materialyPick.findUnique({ where: { telegramId: BigInt(telegramId) } })
     : null;
@@ -184,7 +139,7 @@ export async function GET(request: NextRequest) {
     }
 
     const raw = demo ? DEMO_NEED : await needFor(telegramId!, tiers);
-    const need = raw.hasRoadmap ? withPieces(raw, tiers) : NO_NEED;
+    const need = raw.hasRoadmap ? openPicks(raw, tiers) : NO_NEED;
     return NextResponse.json({
       success: true,
       identified: true,
