@@ -51,9 +51,13 @@ export function needOf(roadmap: { steps: StepRow[]; tasks: TaskRow[] }): NeedBas
   return { step, now, parts, query };
 }
 
-/** Отпечаток запроса: подбор пересчитываем, только когда он сменился. */
-export function queryHash(query: string): string {
-  return createHash('sha1').update(query).digest('hex').slice(0, 16);
+/**
+ * Отпечаток запроса и доступа: подбор пересчитываем, когда сменились шаг,
+ * задачи недели или тарифы (продлил доступ = открылись созвоны).
+ */
+export function queryHash(query: string, tiers: Record<string, number>): string {
+  const access = Object.keys(tiers).sort().map((k) => `${k}${tiers[k]}`).join(',');
+  return createHash('sha1').update(`${query}|${access}`).digest('hex').slice(0, 16);
 }
 
 /** Кусок, который подобрала нейронка: id материала, время, текст и «почему это тебе». */

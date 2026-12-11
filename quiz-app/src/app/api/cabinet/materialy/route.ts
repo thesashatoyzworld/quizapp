@@ -131,7 +131,7 @@ function linkedIds(tasks: { linkUrl: string | null; linkLabel: string | null }[]
  * материалы из их ссылок. Все открытые задачи месяца брать нельзя: они
  * покрывают 5-6 частей из 8, и вкладка превращается во «Все».
  */
-async function needFor(telegramId: number): Promise<NeedRaw> {
+async function needFor(telegramId: number, tiers: Record<string, number>): Promise<NeedRaw> {
   const roadmap = await prisma.roadmap.findFirst({
     where: { telegramId: BigInt(telegramId), clientVisible: true, archived: false },
     include: NEED_INCLUDE,
@@ -145,7 +145,7 @@ async function needFor(telegramId: number): Promise<NeedRaw> {
   const row = query
     ? await prisma.materialyPick.findUnique({ where: { telegramId: BigInt(telegramId) } })
     : null;
-  const picks = row && row.queryHash === queryHash(query) && Array.isArray(row.picks) ? row.picks as unknown as Pick[] : [];
+  const picks = row && row.queryHash === queryHash(query, tiers) && Array.isArray(row.picks) ? row.picks as unknown as Pick[] : [];
   return { hasRoadmap: true, step: step?.title ?? '', parts, ids: linkedIds(now), query, picks };
 }
 
@@ -183,7 +183,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: true, identified: true, q, results });
     }
 
-    const raw = demo ? DEMO_NEED : await needFor(telegramId!);
+    const raw = demo ? DEMO_NEED : await needFor(telegramId!, tiers);
     const need = raw.hasRoadmap ? withPieces(raw, tiers) : NO_NEED;
     return NextResponse.json({
       success: true,

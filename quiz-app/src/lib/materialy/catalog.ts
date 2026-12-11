@@ -457,6 +457,37 @@ export interface Candidate {
   text: string;
   /** короткий кусок для карточки (как в поиске) */
   snip: string;
+  /** номер куска в chunks(): по нему pieceAt() переносит кусок на цитату */
+  chunk: number;
+}
+
+/**
+ * Кусок карточки, начиная с цитаты, которую нейронка назвала самым полезным
+ * местом: и текст, и время отмотки встают на неё. null = цитаты в куске нет
+ * (нейронка перефразировала), тогда остаётся кусок по совпадению слов.
+ */
+export function pieceAt(chunk: number, quote: string): Snip | null {
+  const c = chunks()[chunk];
+  const q = norm(quote).replace(/[«»"“”…]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!c || q.length < 12) return null;
+  // Ищем по тексту без кавычек и лишних пробелов, но помним смещения в исходном.
+  const map: number[] = [];
+  let flat = '';
+  const low = norm(c.text);
+  for (let i = 0; i < low.length; i++) {
+    const ch = /[«»"“”…]/.test(low[i]) || /\s/.test(low[i]) ? ' ' : low[i];
+    if (ch === ' ' && flat.endsWith(' ')) continue;
+    flat += ch; map.push(i);
+  }
+  const k = flat.indexOf(q.slice(0, 60));
+  if (k < 0) return null;
+  const at = map[k];
+  const to = Math.min(c.text.length, at + 240);
+  let text = c.text.slice(at, to).trim();
+  if (to < c.text.length) text = `${text.replace(/\s\S*$/, '')}…`;
+  if (at > 0) text = `…${text}`;
+  const sec = momentOf(c, at);
+  return { ...(sec !== undefined ? { t: fmtTime(sec), s: sec } : {}), text };
 }
 
 /** Окно ~size знаков вокруг at, границы по пробелу: слово не рвём. */
@@ -523,7 +554,7 @@ export function candidates(
     out.push({
       id: c.id, materialTitle: m.title, kind: m.kind,
       ...(snip.t !== undefined ? { t: snip.t, s: snip.s } : {}),
-      text: windowAround(c.text, Math.max(0, at)), snip: snip.text,
+      text: windowAround(c.text, Math.max(0, at)), snip: snip.text, chunk: k,
     });
   }
   return out;

@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prisma } from '@/lib/prisma';
 import { tiersForTelegram } from '@/lib/kb/tier';
-import { candidates, openFor, type Candidate } from '@/lib/materialy/catalog';
+import { candidates, openFor, pieceAt, type Candidate } from '@/lib/materialy/catalog';
 import { NEED_INCLUDE, needOf, queryHash, type Pick } from '@/lib/materialy/need';
 
 const MODEL = 'sonnet';
@@ -23,7 +23,9 @@ const argv = process.argv.slice(2);
 const flag = (f: string) => argv.includes(f);
 const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1] : null;
 const force = flag('--force');
-const dry = flag('--dry');
+// --all-open: как будто открыто всё (оценка для тех, у кого доступ кончился); только с --dry.
+const allOpen = flag('--all-open');
+const dry = flag('--dry') || allOpen;
 
 /** Окружение claude без ключей API: только подписка. */
 function cliEnv(): NodeJS.ProcessEnv {
@@ -84,24 +86,26 @@ ${list}
 - Отбрасывай случайные совпадения слов («облако» в смысле хостинга при задаче про облако смыслов, «папка» на компьютере и т.п.), общие слова о мотивации и куски, где тема упомянута мимоходом.
 - Куски из разных материалов. Если подходят меньше трёх, верни меньше. Если ни один не помогает, верни [].
 
-Для каждого выбранного напиши why: одна строка, обращаясь к ученику на «ты», до 90 знаков, по-русски, простыми словами, что именно он отсюда возьмёт для своей задачи. Без длинного тире, без кавычек-ёлочек вокруг всей строки, без слов «этот фрагмент».
+Для каждого выбранного напиши why: одна строка, обращаясь к ученику на «ты», до 90 знаков, по-русски, простыми словами, что именно он отсюда возьмёт для своей задачи. Без длинного тире, без кавычек-ёлочек вокруг всей строки, без слов «этот фрагмент». «Твой» пиши, только если кусок правда про самого ученика (его созвон, его оффер), чужой пример так не называй.
+
+quote: первые 6-10 слов самого полезного места в этом куске, дословно, как в тексте (с него начнём показ и запись).
 
 Ответ: только JSON-массив без пояснений и без markdown, например:
-[{"n": 4, "why": "Тут Саша по шагам собирает оффер на консультацию, сделай так же"}]`;
+[{"n": 4, "why": "Тут Саша по шагам собирает оффер на консультацию, сделай так же", "quote": "Каждый этап формулируется через желание, а закрывается"}]`;
 }
 
-function parsePicks(text: string, n: number): { n: number; why: string }[] {
+function parsePicks(text: string, n: number): { n: number; why: string; quote: string }[] {
   const m = text.match(/\[[\s\S]*\]/);
   if (!m) throw new Error(`no JSON array: ${text.slice(0, 200)}`);
-  const arr = JSON.parse(m[0]) as { n: unknown; why: unknown }[];
+  const arr = JSON.parse(m[0]) as { n: unknown; why: unknown; quote: unknown }[];
   if (!Array.isArray(arr)) throw new Error('not an array');
-  const out: { n: number; why: string }[] = [];
+  const out: { n: number; why: string; quote: string }[] = [];
   for (const x of arr) {
     const k = Number(x?.n);
     if (!Number.isInteger(k) || k < 1 || k > n || out.some((o) => o.n === k)) continue;
     let why = String(x?.why ?? '').replace(/[—–]/g, ',').replace(/\s+/g, ' ').trim();
     if (why.length > 110) why = `${why.slice(0, 107).replace(/\s\S*$/, '')}…`;
-    out.push({ n: k, why });
+    out.push({ n: k, why, quote: String(x?.quote ?? '') });
   }
   return out;
 }
@@ -120,20 +124,20 @@ if (!dry && auth !== 'claude.ai') {
 }
 
 const started = Date.now();
-let done = 0; let skipped = 0; let failed = 0;
+let done = 0; let skipped = 0; let failed = 0; let quoteMiss = 0;
 
 async function one(r: (typeof list)[number]): Promise<void> {
   const tid = r.telegramId!;
   const base = needOf(r);
   if (!base.query) { console.log(`- ${r.slug}: нет шага и задач`); skipped++; return; }
-  const hash = queryHash(base.query);
+  const tiers = await tiersForTelegram(Number(tid));
+  const hash = queryHash(base.query, tiers);
   const row = await prisma.materialyPick.findUnique({ where: { telegramId: tid } });
   if (row && row.queryHash === hash && !force) { console.log(`= ${r.slug}: без изменений`); skipped++; return; }
 
-  const tiers = await tiersForTelegram(Number(tid));
   const name = r.clientName;
   const boost = [name.split(/\s+/)[0], r.username ?? ''].filter(Boolean);
-  const cands = candidates(base.query, (m) => openFor(m, tiers), 25, 3, boost);
+  const cands = candidates(base.query, (m) => allOpen || openFor(m, tiers), 25, 3, boost);
   let picks: Pick[] = [];
   let ms = 0;
   if (cands.length) {
@@ -141,7 +145,7 @@ async function one(r: (typeof list)[number]): Promise<void> {
       name, step: base.step?.title ?? '', stepEvidence: base.step?.evidence ?? '',
       tasks: base.now.map((t) => ({ title: t.title, why: t.why })), cands,
     });
-    let chosen: { n: number; why: string }[] | null = null;
+    let chosen: { n: number; why: string; quote: string }[] | null = null;
     for (let attempt = 1; attempt <= 2 && !chosen; attempt++) {
       try {
         const res = await claude(prompt);
@@ -157,11 +161,14 @@ async function one(r: (typeof list)[number]): Promise<void> {
       const cand = cands[c.n - 1];
       if (seen.has(cand.id) || picks.length >= 3) continue; // один кусок на материал: карточка показывает один
       seen.add(cand.id);
-      picks.push({ id: cand.id, ...(cand.t !== undefined ? { t: cand.t, s: cand.s } : {}), text: cand.snip, why: c.why });
+      const at = pieceAt(cand.chunk, c.quote);
+      if (!at) quoteMiss++;
+      const snip = at ?? { ...(cand.t !== undefined ? { t: cand.t, s: cand.s } : {}), text: cand.snip };
+      picks.push({ id: cand.id, ...snip, why: c.why });
     }
   }
 
-  console.log(`\n+ ${r.slug} (${tid}) · ${cands.length} кандидатов · ${(ms / 1000).toFixed(1)}s\n  шаг: ${base.step?.title ?? ''}\n  неделя: ${base.now.map((t) => t.title).join(' | ')}`);
+  console.log(`\n+ ${r.slug} (${tid}) · доступ ${JSON.stringify(tiers)} · ${cands.length} кандидатов · ${(ms / 1000).toFixed(1)}s\n  шаг: ${base.step?.title ?? ''}\n  неделя: ${base.now.map((t) => t.title).join(' | ')}`);
   for (const p of picks) console.log(`  → ${p.id} [${p.t ?? ''}] ${p.why}\n      ${p.text.slice(0, 150)}`);
   if (!picks.length) console.log('  (ничего не подошло)');
 
@@ -180,5 +187,5 @@ await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
   while (queue.length) await one(queue.shift()!);
 }));
 
-console.log(`\ndone ${done} · skipped ${skipped} · failed ${failed} · ${((Date.now() - started) / 1000).toFixed(0)}s`);
+console.log(`\ndone ${done} · skipped ${skipped} · failed ${failed} · quote not found ${quoteMiss} · ${((Date.now() - started) / 1000).toFixed(0)}s`);
 await prisma.$disconnect();
