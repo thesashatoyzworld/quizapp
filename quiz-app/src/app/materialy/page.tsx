@@ -149,6 +149,12 @@ function MaterialyInner() {
       else window.open(url, '_blank', 'noopener');
       return;
     }
+    // Demo on a preview domain: Telegram login is not allowed there, so open the
+    // material on the production cabinet, where the owner is signed in.
+    if (demo && window.location.hostname !== 'world.thesashatoyz.com') {
+      window.open(`https://world.thesashatoyz.com${it.href}`, '_blank', 'noopener');
+      return;
+    }
     window.location.href = it.href;
   }
 
