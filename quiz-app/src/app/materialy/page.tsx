@@ -425,9 +425,9 @@ function MaterialyInner() {
         }
         .mt-note { color: var(--mt-muted); font-size: 14px; line-height: 1.45; margin: 4px 2px 22px; }
 
-        .mt-pieces { display: grid; gap: 10px; margin-bottom: 24px; }
+        .mt-pieces { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 24px; }
         .mt-piece {
-          display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: inherit;
+          display: flex; flex-direction: column; gap: 8px; min-width: 0; text-decoration: none; color: inherit;
           background: var(--mt-surface); border: 1px solid var(--mt-line); border-radius: 16px; padding: 14px 15px;
           transition: border-color .12s;
         }
@@ -463,8 +463,8 @@ function MaterialyInner() {
         .mt-all:hover { border-color: var(--mt-accent); }
         .mt-all-count { color: var(--mt-accent); font-size: 14px; }
         .mt-demo {
-          background: var(--mt-accent-soft); border-radius: 12px; padding: 10px 13px;
-          font-size: 13px; margin-bottom: 14px; line-height: 1.4;
+          background: var(--mt-accent-soft); border-radius: 10px; padding: 7px 11px;
+          font-size: 12px; margin-bottom: 14px; line-height: 1.4;
         }
         .mt-card {
           background: var(--mt-surface); border: 1px solid var(--mt-line); border-radius: 18px;
