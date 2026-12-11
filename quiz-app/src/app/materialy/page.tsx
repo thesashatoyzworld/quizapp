@@ -147,6 +147,18 @@ function MaterialyInner() {
     return PARTS.filter((p) => set.has(p.key));
   }, [need, items]);
 
+  // Материал бывает в нескольких частях сразу: кусок про шаг показываем один
+  // раз, в первой части вкладки, где материал есть.
+  const pieceHome = useMemo(() => {
+    const home: Record<string, PartKey> = {};
+    for (const id of Object.keys(need.pieces ?? {})) {
+      const it = items.find((x) => x.id === id);
+      const part = it && needParts.find((p) => it.parts.includes(p.key));
+      if (part) home[id] = part.key;
+    }
+    return home;
+  }, [need, items, needParts]);
+
   /** Адрес материала, открытого на куске: время, слова запроса, откуда пришли. */
   function hrefAt(it: Item, snip?: Snip, from: 'search' | 'need' = 'search'): string {
     if (!snip || !MOMENT_SECTIONS.includes(it.section)) return it.href;
@@ -190,10 +202,10 @@ function MaterialyInner() {
     setter(next);
   }
 
-  function Card({ it, fromMap }: { it: Item; fromMap?: boolean }) {
+  function Card({ it, fromMap, partKey }: { it: Item; fromMap?: boolean; partKey?: PartKey }) {
     // Во «Мне нужно» вместо кусков поиска один кусок про шаг человека:
     // их до 3 на всю вкладку, подбирает нейронка под шаг и задачи недели.
-    const piece = !searchOn && tab === 'need' ? need.pieces?.[it.id] : undefined;
+    const piece = !searchOn && tab === 'need' && pieceHome[it.id] === partKey ? need.pieces?.[it.id] : undefined;
     const snips = piece ? [piece] : it.snippets ?? [];
     const from = piece ? 'need' : 'search';
     return (
@@ -255,13 +267,13 @@ function MaterialyInner() {
         </button>
         {expanded && (
           <div className="mt-part-body">
-            {linked.map((it) => <Card it={it} fromMap key={it.id} />)}
+            {linked.map((it) => <Card it={it} fromMap partKey={partKey} key={it.id} />)}
             {KIND_ORDER.map((kind) => {
               const group = rest.filter((it) => it.kind === kind);
               // Во «Мне нужно» карточки с куском про шаг поднимаем наверх группы.
-              if (tab === 'need' && need.pieces) {
-                const p = need.pieces;
-                group.sort((a, b) => Number(!!p[b.id]) - Number(!!p[a.id]));
+              if (tab === 'need') {
+                const here = (id: string) => Number(pieceHome[id] === partKey);
+                group.sort((a, b) => here(b.id) - here(a.id));
               }
               if (!group.length) return null;
               const key = `${partKey}:${kind}`;
@@ -269,7 +281,7 @@ function MaterialyInner() {
               return (
                 <div className="mt-group" key={kind}>
                   <div className="mt-subhead">{KIND_GROUP[kind]}</div>
-                  {shown.map((it) => <Card it={it} key={it.id} />)}
+                  {shown.map((it) => <Card it={it} partKey={partKey} key={it.id} />)}
                   {group.length > fold && (
                     <button type="button" className="mt-more" onClick={() => toggle(unfolded, key, setUnfolded)}>
                       {unfolded.has(key) ? 'Свернуть' : `Показать ещё ${group.length - fold}`}
