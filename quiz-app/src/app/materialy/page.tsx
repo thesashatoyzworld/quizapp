@@ -26,8 +26,8 @@ interface Item {
   snippets?: Snip[];
 }
 
-/** кусок записи: s = секунда, на которую отматываем */
-interface Snip { t?: string; s?: number; text: string }
+/** кусок записи: s = секунда, на которую отматываем; why = почему этот кусок тебе (подбор под шаг) */
+interface Snip { t?: string; s?: number; text: string; why?: string }
 
 interface Need {
   hasRoadmap: boolean; step: string; parts: PartKey[]; ids: string[];
@@ -191,7 +191,8 @@ function MaterialyInner() {
   }
 
   function Card({ it, fromMap }: { it: Item; fromMap?: boolean }) {
-    // Во «Мне нужно» вместо кусков поиска один кусок про шаг человека.
+    // Во «Мне нужно» вместо кусков поиска один кусок про шаг человека:
+    // их до 3 на всю вкладку, подбирает нейронка под шаг и задачи недели.
     const piece = !searchOn && tab === 'need' ? need.pieces?.[it.id] : undefined;
     const snips = piece ? [piece] : it.snippets ?? [];
     const from = piece ? 'need' : 'search';
@@ -220,6 +221,7 @@ function MaterialyInner() {
               return (
                 <a className="mt-snip" key={i} href={href}
                   onClick={(e) => { e.preventDefault(); open(it, s, from); }}>
+                  {piece && s.why && <span className="mt-why">{s.why}</span>}
                   {s.t && <span className="mt-time">{jump ? `\u25B6 ${s.t}` : s.t}</span>}
                   {s.text}
                 </a>
@@ -504,6 +506,10 @@ function MaterialyInner() {
           display: block; font-size: 12.5px; line-height: 1.45; color: var(--mt-text); text-decoration: none;
           background: var(--mt-bg); border-left: 3px solid var(--mt-accent-soft); border-radius: 4px 8px 8px 4px;
           padding: 8px 10px; cursor: pointer; transition: border-color .12s, background-color .12s;
+        }
+        .mt-why {
+          display: block; margin-bottom: 5px; font-size: 12px; line-height: 1.4; font-weight: 600;
+          color: var(--mt-muted);
         }
         .mt-results .mt-snip, .mt-part .mt-snip { background: oklch(0.985 0.004 75); }
         .mt-snip:hover { border-left-color: var(--mt-accent); }

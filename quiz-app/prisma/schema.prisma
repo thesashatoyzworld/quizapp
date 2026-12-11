@@ -1935,3 +1935,17 @@ model AdminBoard {
 
   @@map("admin_board")
 }
+
+/** «Про твой шаг» в /materialy: 3 куска записей под шаг человека, подобранные нейронкой (scripts/materialy-picks.mts).
+ *  query_hash = отпечаток шага и задач недели; сменился → подбор устарел. Таблица создана scripts/materialy-picks-table.mjs. */
+model MaterialyPick {
+  telegramId BigInt    @id @map("telegram_id")
+  queryHash  String    @map("query_hash")
+  query      String?
+  /** [{ id, t?, s?, text, why }] */
+  picks      Json
+  model      String?
+  updatedAt  DateTime? @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("materialy_pick")
+}
