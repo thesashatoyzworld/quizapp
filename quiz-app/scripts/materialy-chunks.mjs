@@ -1,7 +1,9 @@
 // Builds the search index of «Материалы» from lesson transcripts.
 //
 // Reads gsd-muzey/clients/sasha/muzey/obuchenie/<folder>/transcript.txt and
-// writes src/content/materialy/chunks.json: [{ id: 'section:slug', t?: 'mm:ss', text }].
+// writes src/content/materialy/chunks.json: [{ id: 'section:slug', t?: 'mm:ss', tl?: number[], text }].
+// tl = line times inside the chunk, flat [charOffset, seconds, ...]: search
+// jumps to the line where the query word is, not to the start of the chunk.
 // One chunk ≈ one minute of speech or one paragraph (400-700 chars).
 // The JSON is imported only by the server route /api/cabinet/materialy.
 //
@@ -78,14 +80,17 @@ function timedChunks(id, raw) {
   for (const s of segs) {
     const text = clean(s.text);
     if (!text) continue;
-    if (!cur) cur = { id, t: fmt(s.sec), start: s.sec, text: '' };
-    cur.text = cur.text ? `${cur.text} ${text}` : text;
+    if (!cur) cur = { id, t: fmt(s.sec), start: s.sec, text: '', tl: [] };
+    if (cur.text) cur.text += ' ';
+    const prev = cur.tl.length ? cur.tl[cur.tl.length - 1] : -1;
+    if (s.sec !== prev) cur.tl.push(cur.text.length, s.sec);
+    cur.text += text;
     if (cur.text.length >= MAX || (cur.text.length >= MIN && s.sec - cur.start >= 45)) {
-      out.push({ id: cur.id, t: cur.t, text: cur.text });
+      out.push({ id: cur.id, t: cur.t, tl: cur.tl, text: cur.text });
       cur = null;
     }
   }
-  if (cur) out.push({ id: cur.id, t: cur.t, text: cur.text });
+  if (cur) out.push({ id: cur.id, t: cur.t, tl: cur.tl, text: cur.text });
   return out;
 }
 

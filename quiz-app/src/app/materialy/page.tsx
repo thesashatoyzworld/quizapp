@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { waitForTelegramWebApp } from '@/lib/telegram-ready';
 import { trackSection, trackMaterial } from '@/lib/cabinet-track';
 import { PARTS, type PartKey } from '@/content/materialy/parts';
+import { momentHref } from '@/lib/materialy/moment';
 
 // Раздел «Материалы»: все материалы кабинета в одном месте, разложенные по
 // 8 частям метода 360 (те же, что в интервью и на карте). Вкладка «Мне нужно»
@@ -22,10 +23,19 @@ interface Item {
   slug: string;
   locked: boolean;
   lockedNote: string;
-  snippets?: { t?: string; text: string }[];
+  snippets?: Snip[];
 }
 
-interface Need { hasRoadmap: boolean; step: string; parts: PartKey[]; ids: string[] }
+/** кусок записи: s = секунда, на которую отматываем */
+interface Snip { t?: string; s?: number; text: string }
+
+interface Need {
+  hasRoadmap: boolean; step: string; parts: PartKey[]; ids: string[];
+  query?: string; pieces?: Record<string, Snip>;
+}
+
+/** Разделы кабинета, которые умеют открываться на куске (?t=, ?q=). */
+const MOMENT_SECTIONS = ['kurs', 'razbory', 'sozvony', 'neyronki'];
 
 const BOT_URL = 'https://t.me/testtoyzbot';
 /** Сколько карточек одного вида показываем в части до «Показать ещё»: во «Мне нужно» меньше. */
@@ -137,8 +147,16 @@ function MaterialyInner() {
     return PARTS.filter((p) => set.has(p.key));
   }, [need, items]);
 
-  function open(it: Item) {
+  /** Адрес материала, открытого на куске: время, слова запроса, откуда пришли. */
+  function hrefAt(it: Item, snip?: Snip, from: 'search' | 'need' = 'search'): string {
+    if (!snip || !MOMENT_SECTIONS.includes(it.section)) return it.href;
+    const words = from === 'need' ? need.query ?? '' : q.trim();
+    return momentHref(it.href, snip.s, words, from);
+  }
+
+  function open(it: Item, snip?: Snip, from: 'search' | 'need' = 'search') {
     if (it.locked || !it.href) return;
+    const href = hrefAt(it, snip, from);
     trackMaterial('materialy', it.id, it.title, tgId);
     // Библиотека воркшопов живёт на своём домене и опознаёт по ?tg=; её открываем
     // в полном браузере, как в /dostup. Разделы кабинета — обычной навигацией.
@@ -152,11 +170,19 @@ function MaterialyInner() {
     // Demo on a preview domain: Telegram login is not allowed there, so open the
     // material on the production cabinet, where the owner is signed in.
     if (demo && window.location.hostname !== 'world.thesashatoyz.com') {
-      window.open(`https://world.thesashatoyz.com${it.href}`, '_blank', 'noopener');
+      // Курс, разборы, созвоны, нейронки на превью открываются здесь же по
+      // демо-ключу: так видно новый переход на кусок до выкатки в прод.
+      if (demoKey.current && MOMENT_SECTIONS.includes(it.section)) {
+        window.location.href = `${href}&preview=1&key=${encodeURIComponent(demoKey.current)}`;
+        return;
+      }
+      window.open(`https://world.thesashatoyz.com${href}`, '_blank', 'noopener');
       return;
     }
-    window.location.href = it.href;
+    window.location.href = href;
   }
+
+  const searchOn = q.trim().length >= 3;
 
   function toggle<T>(set: Set<T>, key: T, setter: (s: Set<T>) => void) {
     const next = new Set(set);
@@ -165,31 +191,43 @@ function MaterialyInner() {
   }
 
   function Card({ it, fromMap }: { it: Item; fromMap?: boolean }) {
+    // Во «Мне нужно» вместо кусков поиска один кусок про шаг человека.
+    const piece = !searchOn && tab === 'need' ? need.pieces?.[it.id] : undefined;
+    const snips = piece ? [piece] : it.snippets ?? [];
+    const from = piece ? 'need' : 'search';
     return (
-      <button type="button" className={`mt-mat${it.locked ? ' mt-mat-locked' : ''}`} onClick={() => open(it)}
-        disabled={it.locked} aria-label={it.locked ? `${it.title}, закрыто` : it.title}>
-        <span className="mt-mat-top">
-          <span className="mt-kind">{it.kind}</span>
-          {fromMap && <span className="mt-frommap">в твоей карте</span>}
-        </span>
-        <span className="mt-mat-row">
-          <span className="mt-mat-body">
-            <span className="mt-mat-title">{it.title}</span>
-            <span className="mt-mat-note">{it.locked ? it.lockedNote : it.note}</span>
+      <div className={`mt-mat${it.locked ? ' mt-mat-locked' : ''}`}>
+        <button type="button" className="mt-mat-main" onClick={() => open(it, snips[0], from)}
+          disabled={it.locked} aria-label={it.locked ? `${it.title}, закрыто` : it.title}>
+          <span className="mt-mat-top">
+            <span className="mt-kind">{it.kind}</span>
+            {fromMap && <span className="mt-frommap">в твоей карте</span>}
           </span>
-          <span className="mt-mat-arr" aria-hidden>{it.locked ? '\u{1F512}' : '›'}</span>
-        </span>
-        {!!it.snippets?.length && (
+          <span className="mt-mat-row">
+            <span className="mt-mat-body">
+              <span className="mt-mat-title">{it.title}</span>
+              <span className="mt-mat-note">{it.locked ? it.lockedNote : it.note}</span>
+            </span>
+            <span className="mt-mat-arr" aria-hidden>{it.locked ? '\u{1F512}' : '›'}</span>
+          </span>
+        </button>
+        {!it.locked && snips.length > 0 && (
           <span className="mt-snips">
-            {it.snippets.map((s, i) => (
-              <span className="mt-snip" key={i}>
-                {s.t && <span className="mt-time">{s.t}</span>}
-                {s.text}
-              </span>
-            ))}
+            {piece && <span className="mt-snips-head">Про твой шаг</span>}
+            {snips.map((s, i) => {
+              const href = hrefAt(it, s, from);
+              const jump = s.s !== undefined && MOMENT_SECTIONS.includes(it.section);
+              return (
+                <a className="mt-snip" key={i} href={href}
+                  onClick={(e) => { e.preventDefault(); open(it, s, from); }}>
+                  {s.t && <span className="mt-time">{jump ? `\u25B6 ${s.t}` : s.t}</span>}
+                  {s.text}
+                </a>
+              );
+            })}
           </span>
         )}
-      </button>
+      </div>
     );
   }
 
@@ -218,6 +256,11 @@ function MaterialyInner() {
             {linked.map((it) => <Card it={it} fromMap key={it.id} />)}
             {KIND_ORDER.map((kind) => {
               const group = rest.filter((it) => it.kind === kind);
+              // Во «Мне нужно» карточки с куском про шаг поднимаем наверх группы.
+              if (tab === 'need' && need.pieces) {
+                const p = need.pieces;
+                group.sort((a, b) => Number(!!p[b.id]) - Number(!!p[a.id]));
+              }
               if (!group.length) return null;
               const key = `${partKey}:${kind}`;
               const shown = unfolded.has(key) ? group : group.slice(0, fold);
@@ -239,7 +282,6 @@ function MaterialyInner() {
     );
   }
 
-  const searchOn = q.trim().length >= 3;
 
   return (
     <main className="mt-wrap">
@@ -419,13 +461,18 @@ function MaterialyInner() {
         .mt-results { display: grid; gap: 9px; }
         .mt-results .mt-mat { background: var(--mt-surface); }
         .mt-mat {
-          display: flex; flex-direction: column; gap: 7px; width: 100%; text-align: left;
+          display: flex; flex-direction: column; gap: 9px; width: 100%;
           background: var(--mt-bg); border: 1px solid var(--mt-line); border-radius: 13px; padding: 12px 13px;
-          color: inherit; font-family: inherit; cursor: pointer; transition: border-color .12s;
+          transition: border-color .12s;
         }
-        .mt-mat:hover:not(:disabled) { border-color: var(--mt-accent); }
-        .mt-mat:active:not(:disabled) { transform: translateY(1px); }
-        .mt-mat-locked { cursor: default; opacity: 0.72; }
+        .mt-mat:has(.mt-mat-main:hover:not(:disabled)) { border-color: var(--mt-accent); }
+        .mt-mat-main {
+          display: flex; flex-direction: column; gap: 7px; width: 100%; text-align: left; padding: 0;
+          background: none; border: none; color: inherit; font-family: inherit; cursor: pointer;
+        }
+        .mt-mat-main:active:not(:disabled) { transform: translateY(1px); }
+        .mt-mat-main:disabled { cursor: default; }
+        .mt-mat-locked { opacity: 0.72; }
         .mt-mat-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
         .mt-kind {
           font-size: 11px; font-weight: 700; background: var(--mt-accent-soft); color: var(--mt-accent);
@@ -449,14 +496,21 @@ function MaterialyInner() {
         .mt-mat-arr { flex: 0 0 auto; color: var(--mt-accent); font-size: 20px; line-height: 1.1; }
         .mt-mat-locked .mt-mat-arr { font-size: 13px; }
         .mt-snips { display: grid; gap: 6px; }
-        .mt-snip {
-          display: block; font-size: 12.5px; line-height: 1.45; color: var(--mt-text);
-          background: var(--mt-bg); border-left: 3px solid var(--mt-accent-soft); border-radius: 4px 8px 8px 4px;
-          padding: 7px 10px;
+        .mt-snips-head {
+          font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+          color: oklch(0.50 0.13 155); margin: 0 2px -2px;
         }
+        .mt-snip {
+          display: block; font-size: 12.5px; line-height: 1.45; color: var(--mt-text); text-decoration: none;
+          background: var(--mt-bg); border-left: 3px solid var(--mt-accent-soft); border-radius: 4px 8px 8px 4px;
+          padding: 8px 10px; cursor: pointer; transition: border-color .12s, background-color .12s;
+        }
+        .mt-results .mt-snip, .mt-part .mt-snip { background: oklch(0.985 0.004 75); }
+        .mt-snip:hover { border-left-color: var(--mt-accent); }
+        .mt-snip:active { background: var(--mt-accent-soft); }
         .mt-time {
-          display: inline-block; margin-right: 6px; font-weight: 700; font-size: 11.5px; color: var(--mt-accent);
-          font-variant-numeric: tabular-nums;
+          display: inline-block; margin-right: 7px; font-weight: 800; font-size: 11.5px; color: var(--mt-accent);
+          font-variant-numeric: tabular-nums; background: var(--mt-accent-soft); padding: 1px 7px; border-radius: 999px;
         }
         .mt-state { text-align: center; padding: 48px 16px; }
         .mt-state p { color: var(--mt-muted); margin: 0; }
@@ -466,7 +520,7 @@ function MaterialyInner() {
         }
         @keyframes mt-spin { to { transform: rotate(360deg); } }
         @media (prefers-reduced-motion: reduce) {
-          .mt-chev, .mt-mat { transition: none; }
+          .mt-chev, .mt-mat, .mt-snip { transition: none; }
           .mt-spinner { animation-duration: 2s; }
         }
       `}</style>

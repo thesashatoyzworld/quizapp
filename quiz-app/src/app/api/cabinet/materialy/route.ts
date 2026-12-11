@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import crypto from 'node:crypto';
+import { demoKeyOk } from '@/lib/demo-key';
 import { verifyInitData, verifySession, SESSION_COOKIE } from '@/lib/telegram-login';
 import { prisma } from '@/lib/prisma';
 import { currentStepPosition } from '@/lib/roadmap';
 import { tiersForTelegram } from '@/lib/kb/tier';
-import { catalog, openFor, search, type Material } from '@/lib/materialy/catalog';
+import { catalog, openFor, pieces, search, type Material, type Snip } from '@/lib/materialy/catalog';
 import { classify } from '@/content/materialy/classify';
 import { isPartKey, type PartKey } from '@/content/materialy/parts';
 
@@ -33,31 +33,31 @@ interface Need {
   step: string;
   parts: PartKey[];
   ids: string[];
+  /** шаг и задачи недели одной строкой: по ней ищем куски «Про твой шаг» */
+  query: string;
+  /** материал → кусок записи про шаг (только открытые) */
+  pieces: Record<string, Snip>;
 }
 
-const NO_NEED: Need = { hasRoadmap: false, step: '', parts: [], ids: [] };
+const NO_NEED: Need = { hasRoadmap: false, step: '', parts: [], ids: [], query: '', pieces: {} };
 
 const DEMO_NEED: Need = {
   hasRoadmap: true,
   step: 'Собрать оффер на свой продукт',
   parts: ['produkt', 'prodazhi', 'kontent'],
   ids: ['workshops:soldout', 'kurs:07-obshaya-formula'],
+  query: 'Собрать оффер на свой продукт. Посчитать цену продукта. Провести продающий созвон с клиентом',
+  pieces: {},
 };
 
-/**
- * Отпечаток ключа демо (SHA-256). Сам ключ знает только Саша, в коде его нет.
- * Открывает демо только на превью Vercel и локально: в продакшене (VERCEL_ENV
- * = production) ключ не работает никогда.
- */
-const DEMO_KEY_SHA256 = 'ecbf8d42fe5a5e5256902d36e05aa869ae23bba413372091b76e266b58680cfa';
+/** Разделы с записью по таймкодам: в них есть куда отмотать. */
+const TIMED = new Set(['kurs', 'razbory', 'sozvony', 'neyronki']);
 
-function demoKeyOk(key: string | null): boolean {
-  if (process.env.VERCEL_ENV === 'production') return false;
-  if (process.env.VERCEL_ENV !== 'preview' && process.env.NODE_ENV === 'production') return false;
-  if (!key) return false;
-  const got = crypto.createHash('sha256').update(key).digest();
-  const want = Buffer.from(DEMO_KEY_SHA256, 'hex');
-  return got.length === want.length && crypto.timingSafeEqual(got, want);
+/** «Про твой шаг»: кусок записи под шаг в каждом открытом материале с видео. */
+function withPieces(need: Need, tiers: Record<string, number>): Need {
+  if (!need.hasRoadmap || !need.query) return need;
+  const ids = new Set(catalog().filter((m) => TIMED.has(m.section) && openFor(m, tiers)).map((m) => m.id));
+  return { ...need, pieces: Object.fromEntries(pieces(need.query, ids)) };
 }
 
 function viewerId(request: NextRequest): number | null {
@@ -125,7 +125,8 @@ async function needFor(telegramId: number): Promise<Need> {
   const now = open.filter((t) => due(t) === nearest);
   for (const t of now) add(isPartKey(t.part) ? t.part : classify(`${t.title} ${t.why ?? ''}`)[0]);
 
-  return { hasRoadmap: true, step: step?.title ?? '', parts, ids: linkedIds(now) };
+  const query = [step?.title ?? '', ...now.map((t) => t.title)].filter(Boolean).join('. ').slice(0, 300);
+  return { hasRoadmap: true, step: step?.title ?? '', parts, ids: linkedIds(now), query, pieces: {} };
 }
 
 function card(m: Material, open: boolean) {
@@ -162,7 +163,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: true, identified: true, q, results });
     }
 
-    const need = demo ? DEMO_NEED : await needFor(telegramId!);
+    const need = withPieces(demo ? DEMO_NEED : await needFor(telegramId!), tiers);
     return NextResponse.json({
       success: true,
       identified: true,

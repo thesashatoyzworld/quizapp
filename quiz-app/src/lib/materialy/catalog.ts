@@ -6,7 +6,7 @@
 // (content/materialy/chunks.json, собирает scripts/materialy-chunks.mjs)
 // и конспектам созвонов. Только сервер: внутри приватные разборы и созвоны.
 
-import { buildMap, isOpen, materialText, type AccessRule, type MapEntry } from '@/lib/kb/map';
+import { buildMap, isOpen, type AccessRule, type MapEntry } from '@/lib/kb/map';
 import { SOZVONY } from '@/content/sozvony';
 import { MATERIAL_PARTS, type PartKey } from '@/content/materialy/parts';
 import chunksJson from '@/content/materialy/chunks.json';
@@ -220,27 +220,67 @@ function negations(q: string): string[] {
   return out;
 }
 
-interface Chunk { id: string; t?: string; text: string; words: string[] }
+/** tl: времена строк внутри куска, плоско [смещение в text, секунда, ...]. */
+interface Chunk { id: string; t?: string; tl?: number[]; text: string; words: string[] }
 
 let chunkCache: Chunk[] | null = null;
 
-/** Расшифровки уроков плюс конспекты созвонов, у которых расшифровки нет. */
-function chunks(): Chunk[] {
-  if (chunkCache) return chunkCache;
-  const raw = chunksJson as { id: string; t?: string; text: string }[];
-  const out: Chunk[] = raw.map((c) => ({ ...c, words: words(c.text) }));
-  for (const e of buildMap()) {
-    if (e.section !== 'sozvony') continue;
-    const text = materialText(e).replace(/\s+/g, ' ');
+function fmtTime(sec: number): string {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const z = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${z(m)}:${z(sec % 60)}` : `${z(m)}:${z(sec % 60)}`;
+}
+
+function htmlText(html: string): string {
+  return html
+    .replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&rsquo;|&lsquo;/g, '’')
+    .replace(/&laquo;/g, '«').replace(/&raquo;/g, '»').replace(/&mdash;/g, '—').replace(/&ndash;/g, '–')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Конспект созвона → куски по секциям. У секции в шапке таймкод начала
+ * (<span class="ts">03:49 · 09:24</span>): по нему ссылка отматывает запись,
+ * и по нему же страница созвона подсвечивает эту секцию.
+ */
+function sozvonChunks(slug: string, html: string): Chunk[] {
+  const out: Chunk[] = [];
+  const re = /<section\b[^>]*>([\s\S]*?)<\/section>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    const ts = /<span class="ts">([^<]*)<\/span>/.exec(m[1]);
+    const tm = ts ? /(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(ts[1]) : null;
+    const sec = tm ? (tm[3] !== undefined ? +tm[1] * 3600 + +tm[2] * 60 + +tm[3] : +tm[1] * 60 + +tm[2]) : undefined;
+    // Номер и таймкод из шапки секции в тексте куска только мешают.
+    const text = htmlText(m[1].replace(/<span class="(?:ts|sec-num)">[^<]*<\/span>/g, ' '));
     // Куски по ~600 знаков с нахлёстом, границы по пробелу: слово не рвём.
     for (let i = 0; i < text.length; i += 600) {
       const from = i === 0 ? 0 : text.indexOf(' ', i) + 1;
-      if (from <= 0) break;
+      if (i > 0 && from <= 0) break;
       const end = text.indexOf(' ', i + 650);
       const piece = text.slice(from, end < 0 ? text.length : end).trim();
-      if (piece) out.push({ id: `sozvony:${e.slug}`, text: piece, words: words(piece) });
+      if (!piece) continue;
+      out.push({
+        id: `sozvony:${slug}`, text: piece, words: words(piece),
+        ...(sec !== undefined ? { t: fmtTime(sec), tl: [0, sec] } : {}),
+      });
     }
   }
+  return out;
+}
+
+/** Расшифровки уроков и разборов плюс конспекты созвонов по секциям. */
+function chunks(): Chunk[] {
+  if (chunkCache) return chunkCache;
+  const raw = chunksJson as { id: string; t?: string; tl?: number[]; text: string }[];
+  const out: Chunk[] = raw.map((c) => ({ ...c, words: words(c.text) }));
+  for (const s of SOZVONY) out.push(...sozvonChunks(s.slug, s.html));
   chunkCache = out;
   return out;
 }
@@ -265,18 +305,22 @@ function hasPhrase(text: string, phrases: string[]): boolean {
   return phrases.some((p) => t.includes(p));
 }
 
-/** Кусок текста вокруг первого совпадения. */
-function snippet(text: string, groups: string[][]): string {
-  const stems = groups.flat();
+/** Где в тексте первое совпадение со словом запроса (-1 = нет). */
+function firstMatch(text: string, groups: string[][]): number {
   const low = norm(text);
   let at = -1;
-  for (const s of stems) {
+  for (const s of groups.flat()) {
     const re = s.endsWith('$')
       ? new RegExp(`(^|[^\\p{L}])${s.slice(0, -1)}(?![\\p{L}])`, 'u')
       : new RegExp(`(^|[^\\p{L}])${s}`, 'u');
     const m = re.exec(low);
     if (m && (at < 0 || m.index < at)) at = m.index;
   }
+  return at;
+}
+
+/** Кусок текста вокруг первого совпадения. */
+function snippet(text: string, at: number): string {
   const from = Math.max(0, at - 80);
   const to = Math.min(text.length, from + 240);
   let s = text.slice(from, to).trim();
@@ -285,10 +329,31 @@ function snippet(text: string, groups: string[][]): string {
   return s;
 }
 
+/** Секунда строки, где слово запроса, на 3 секунды раньше: фраза не обрезана. */
+function momentOf(c: Chunk, at: number): number | undefined {
+  if (!c.tl || c.tl.length < 2) return undefined;
+  let sec = c.tl[1];
+  for (let i = 0; i < c.tl.length; i += 2) {
+    if (c.tl[i] <= Math.max(0, at)) sec = c.tl[i + 1]; else break;
+  }
+  return Math.max(0, sec - 3);
+}
+
+export interface Snip { t?: string; s?: number; text: string }
+
+/** rank: группы по важности, кусок встаёт на самое важное найденное слово. */
+function toSnip(c: Chunk, groups: string[][], rank?: string[][]): Snip {
+  let at = -1;
+  for (const g of rank ?? []) { at = firstMatch(c.text, [g]); if (at >= 0) break; }
+  if (at < 0) at = firstMatch(c.text, groups);
+  const s = momentOf(c, at);
+  return { ...(s !== undefined ? { t: fmtTime(s), s } : {}), text: snippet(c.text, at) };
+}
+
 export interface Hit {
   material: Material;
   score: number;
-  snippets: { t?: string; text: string }[];
+  snippets: Snip[];
 }
 
 /**
@@ -334,7 +399,7 @@ export function search(q: string, limit = 10, canSee: (m: Material) => boolean =
       .slice()
       .sort((a, b) => b.n - a.n)
       .slice(0, 2)
-      .map((x) => ({ t: x.c.t, text: snippet(x.c.text, groups) }));
+      .map((x) => toSnip(x.c, groups));
 
     out.push({ material: m, score, snippets });
   }
@@ -342,3 +407,42 @@ export function search(q: string, limit = 10, canSee: (m: Material) => boolean =
   out.sort((a, b) => b.score - a.score);
   return out.slice(0, limit);
 }
+
+/**
+ * «Мне нужно»: самый подходящий кусок записи под шаг человека, по одному на
+ * материал. Только куски со временем (есть куда отмотать). Слова весят по
+ * редкости: «продукт» и «клиент» есть почти везде, «оффер» и «цена» нет.
+ * Показываем несколько лучших на всю вкладку, а не кусок в каждой карточке:
+ * слабое совпадение шагу не помогает.
+ */
+export function pieces(q: string, ids: Set<string>, max = 6): Map<string, Snip> {
+  const groups = queryStems(q);
+  const out = new Map<string, Snip>();
+  if (!groups.length) return out;
+  const all = chunks();
+  const df = groups.map(() => 0);
+  const found = all.map((c) => {
+    const f = hits(c.words, groups);
+    f.forEach((i) => { df[i] += 1; });
+    return f;
+  });
+  const idf = df.map((d) => Math.log(all.length / (d + 1)));
+  const best = new Map<string, { c: Chunk; score: number; n: number }>();
+  all.forEach((c, k) => {
+    if (!ids.has(c.id) || !c.tl || found[k].size < Math.min(2, groups.length)) return;
+    const score = [...found[k]].reduce((sum, i) => sum + idf[i], 0);
+    const b = best.get(c.id);
+    if (!b || score > b.score) best.set(c.id, { c, score, n: found[k].size });
+  });
+  const top = [...best.entries()].sort((a, b) => b[1].score - a[1].score);
+  const bar = Math.max(PIECE_MIN, (top[0]?.[1].score ?? 0) * 0.6);
+  for (const [id, b] of top.slice(0, max)) {
+    if (b.score < bar) break;
+    const rank = [...found[all.indexOf(b.c)]].sort((x, y) => idf[y] - idf[x]).map((i) => groups[i]);
+    out.set(id, toSnip(b.c, groups, rank));
+  }
+  return out;
+}
+
+/** Ниже этой суммы редкостей совпадение случайное. */
+const PIECE_MIN = 6;
