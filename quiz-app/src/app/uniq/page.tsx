@@ -219,6 +219,20 @@ function UniqInner() {
     return () => { stop = true; window.clearInterval(timer); };
   }, [jobId, jobActive, vpsGet]);
 
+  // Ask Telegram to confirm before closing the Mini App while an upload or job is in flight:
+  // nothing is saved server-side until the upload finishes, so closing mid-upload loses it for good.
+  useEffect(() => {
+    const tg = tgRef.current as (TelegramWebAppLike & {
+      enableClosingConfirmation?: () => void;
+      disableClosingConfirmation?: () => void;
+    }) | null;
+    if (!tg) return;
+    try {
+      if (uploadPct !== null || jobActive) tg.enableClosingConfirmation?.();
+      else tg.disableClosingConfirmation?.();
+    } catch { /* noop */ }
+  }, [uploadPct, jobActive]);
+
   function pick(f: File | null | undefined) {
     if (!f) return;
     setError(null);
