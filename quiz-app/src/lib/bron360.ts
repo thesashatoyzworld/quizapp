@@ -62,6 +62,11 @@ export function chainRunning(now = new Date()): boolean {
   return !!s && now >= s;
 }
 
+/** Страница оффера под бронь (копия /360, все кнопки ведут в оплату брони с этим u и src). */
+export function offerUrl(tg: number, src: string): string {
+  return `https://thesashatoyz.com/360/bron?u=${tg}&from=${encodeURIComponent(src)}`;
+}
+
 export function payUrl(tg: number, src: string, test = false): string {
   return `${CABINET}/pay/bron360?u=${tg}&src=${encodeURIComponent(src)}${test ? '&k=test' : ''}`;
 }

@@ -57,8 +57,8 @@ import { claimProposal, runClaimedProposal, retryKeyboard } from '@/lib/roadmap/
 import { scheduleRoadmapBuild } from '@/lib/qstash';
 import { INTAKE_TEXTS } from '@/content/intake-tarif3';
 import { trackContent } from '@/content/intake-tracks';
-import { BRON_CB_OFF, inBronChain, forwardBronReply, optOut, chainOnJoin, sendChainStep, sendColdStep, reelStart, seatOf, hasBron, bronStat, payUrl, runBronCron } from '@/lib/bron360';
-import { CHAIN, COLD_CHAIN, OPT_OUT_REPLY, ALREADY_TEXT, FULL_TEXT } from '@/content/bron360';
+import { BRON_CB_OFF, inBronChain, forwardBronReply, optOut, chainOnJoin, sendChainStep, sendColdStep, reelStart, seatOf, hasBron, bronStat, payUrl, offerUrl, runBronCron } from '@/lib/bron360';
+import { CHAIN, COLD_CHAIN, OPT_OUT_REPLY, ALREADY_TEXT, FULL_TEXT, BRON_POST_TEXT } from '@/content/bron360';
 
 // Держим функцию открытой дольше дефолтных 10с: kazino-флоу ждёт ~7с между
 // сообщением про канал и статьёй. 60с нужны анкете: расшифровка голосового
@@ -1814,6 +1814,34 @@ ${formatPrice(deal.price)} · доступ на ${formatDays(deal.days)}`,
             inline_keyboard: [[{ text: 'забронировать за 2 000 ₽', web_app: { url: payUrl(tg, 'start') } }]],
           }, null);
         }
+        return NextResponse.json({ ok: true });
+      }
+
+      // Пост в ТГ: /start bron360_<метка> → кнопка открывает страницу оффера в мини-аппе,
+      // бронь с кнопки внизу страницы (оплата получает u и метку). Метка видна в «Постах».
+      if (startParam.startsWith('bron360_')) {
+        const tg = update.message.from?.id || chatId;
+        const src = startParam.slice('bron360_'.length).toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32) || 'post';
+        await prisma.user.upsert({
+          where: { telegramId: BigInt(tg) },
+          create: { telegramId: BigInt(tg), username: username || null, firstName: update.message.from?.first_name || null },
+          update: {},
+        });
+        if (await hasBron(tg)) {
+          await sendBotMessage(chatId, ALREADY_TEXT((await seatOf(tg)) ?? 1), undefined, null);
+        } else {
+          await sendBotMessage(chatId, BRON_POST_TEXT, {
+            inline_keyboard: [[{ text: 'посмотреть и забронировать', web_app: { url: offerUrl(tg, src) } }]],
+          }, null);
+        }
+        await trackEvent({
+          event_type: 'bot_start',
+          user_id: tg,
+          username: username || undefined,
+          first_name: fullName || undefined,
+          utm_source: `bron360_${src}`,
+          metadata: { product: 'bron360', src, startParam, delivered: true },
+        });
         return NextResponse.json({ ok: true });
       }
 
