@@ -51,7 +51,15 @@ const CAROUSEL_FLOW = [
 /** Server-level instructions: clients inject them, so Danya's AI gets the flow without a local skill. */
 const INSTRUCTIONS = 'Студия Саши: контент Instagram. Когда просят карусель, поинт или заход: сначала вызови get_carousel_guide целиком и иди строго по нему; поинты бери через podbor_points; связку поинт + заход фиксируй use_point; готовый текст отдай Саше комментарием через add_comment. Что залетает у других авторов (темы с весом по повторяемости на каруселях, рилсах, YouTube и Shorts): podbor_temy, get_tema; тему, взятую в карусель, фиксируй use_tema. Код самого банка доноров живёт в GitHub thesashatoyzworld/bank-donorov (инструкция CLAUDE.md там). Как пользоваться Студией в целом: get_onboarding.';
 
-function buildServer(actor: Actor) {
+/** Screens come back as direct links: the key in the URL lets the client open them without a cookie. */
+type ScreenUrl = (id: string, download?: boolean) => string;
+
+function withScreenUrls<E extends { screens?: { id: string; name: string }[] }>(e: E, url: ScreenUrl) {
+  if (!e.screens?.length) return e;
+  return { ...e, screens: e.screens.map((s) => ({ name: s.name, url: url(s.id), download: url(s.id, true) })) };
+}
+
+function buildServer(actor: Actor, screenUrl: ScreenUrl) {
   const server = new McpServer({ name: 'studio', version: '1.0.0' }, { instructions: INSTRUCTIONS });
 
   server.registerPrompt('karusel', {
@@ -151,14 +159,14 @@ function buildServer(actor: Actor) {
     const hits = searchLibrary(entries, { base: b, q: query, grade, group }, limit ?? 20);
     return {
       total: hits.length,
-      entries: hits.map((e) => ({ id: e.id, base: e.base, code: e.code, title: e.title, grade: e.grade, group: e.group, quote: e.quote, flags: e.flags, warnings: e.warnings })),
+      entries: hits.map((e) => ({ id: e.id, base: e.base, code: e.code, title: e.title, grade: e.grade, group: e.group, quote: e.quote, flags: e.flags, warnings: e.warnings, screens: e.screens?.length ?? 0 })),
     };
   }));
 
   server.registerTool('get_library_entry', {
-    description: 'Запись библиотеки целиком: текст, цитаты, источник, предупреждения (их соблюдать: «не использовать как пруф», «нужно согласие», расхождения в цифрах). id вида position:Z4 или код (Z4, 1а, BV.0).',
+    description: 'Запись библиотеки целиком: текст, цитаты, источник, предупреждения (их соблюдать: «не использовать как пруф», «нужно согласие», расхождения в цифрах), скрины (screens: url открыть, download скачать). id вида position:Z4 или код (Z4, 1а, BV.0).',
     inputSchema: { id: z.string(), base: base.optional() },
-  }, safe(async ({ id, base: b }: { id: string; base?: LibBase }) => getLibraryEntry(actor, id, b)));
+  }, safe(async ({ id, base: b }: { id: string; base?: LibBase }) => withScreenUrls(await getLibraryEntry(actor, id, b), screenUrl)));
 
   server.registerTool('upsert_library_entry', {
     description: 'Только для ключа Саши: создать или поправить запись библиотеки. Поиск записи по id или по base+code; без них создаётся новая. Поправленная запись не перезаписывается импортом.',
@@ -257,11 +265,15 @@ function buildServer(actor: Actor) {
 }
 
 async function handle(request: Request): Promise<Response> {
-  const actor = actorForKey(keyFromRequest(request.url, request.headers.get('authorization')));
-  if (!actor) {
+  const key = keyFromRequest(request.url, request.headers.get('authorization'));
+  const actor = actorForKey(key);
+  if (!actor || !key) {
     return Response.json({ error: 'Unauthorized' }, { status: 401, headers: { 'www-authenticate': 'Bearer' } });
   }
-  const server = buildServer(actor);
+  const origin = new URL(request.url).origin;
+  const screenUrl: ScreenUrl = (id, download) =>
+    `${origin}/api/studio/screen/${id}?key=${encodeURIComponent(key)}${download ? '&dl=1' : ''}`;
+  const server = buildServer(actor, screenUrl);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   return transport.handleRequest(request);
