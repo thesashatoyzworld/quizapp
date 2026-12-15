@@ -279,12 +279,12 @@ function registerUniqTools(server: McpServer, actor: Actor) {
   }, safe(async ({ days }: { days?: number }) => (await uniqStats(days ?? 7)).text));
 
   server.registerTool('uniq_feedback', {
-    description: 'Уникализатор: обратная связь со страницы и сообщения боту про уникализатор/оплату, новые сверху: дата, от кого, uid, текст. uid нужен для uniq_reply. days 1-90 (14), limit 1-200 (30).',
+    description: 'Уникализатор: обратная связь со страницы и сообщения боту со словом «уник», новые сверху: дата, от кого, uid, текст. uid нужен для uniq_reply. days 1-90 (14), limit 1-200 (30).',
     inputSchema: { days: z.number().int().min(1).max(90).optional(), limit: z.number().int().min(1).max(200).optional() },
   }, safe(async ({ days, limit }: { days?: number; limit?: number }) => ({ items: await uniqFeedback(days ?? 14, limit ?? 30) })));
 
   server.registerTool('uniq_reply', {
-    description: 'Уникализатор: ответить человеку в бот Саши. Можно только тем, кто писал обратную связь или боту за 30 дней или покупал безлимит; до 5 ответов человеку в сутки. Сообщение придёт с пометкой, что это ответ на обратную связь. uid из uniq_feedback.',
+    description: 'Уникализатор: ответить человеку в бот Саши. Можно только тем, кто за 30 дней писал обратную связь или писал боту про уникализатор, или покупал безлимит; до 5 ответов человеку в сутки. Сообщение придёт с пометкой, что это ответ на обратную связь. uid из uniq_feedback.',
     inputSchema: { uid: z.string().regex(/^\d{3,15}$/, 'Telegram id цифрами'), text: z.string().min(1).max(3000) },
   }, safe(async ({ uid, text }: { uid: string; text: string }) => uniqReply(actor, uid, text)));
 
