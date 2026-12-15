@@ -3,6 +3,9 @@ import { verifiedViewer } from '@/lib/reels/store';
 import { tiersForTelegram } from '@/lib/kb/tier';
 import { signUniqToken } from '@/lib/uniq/token';
 import { uniqPaid, uniqPlan, uniqTabVisible, UNIQ_ADMINS } from '@/lib/uniq/access';
+import { activeGrant, type Grant } from '@/lib/uniq/grants';
+import { paidLimits } from '@/lib/uniq/paid-plan';
+import { uniqPreflight, withUniqCors } from '@/lib/uniq/cors';
 import { isChannelMember, UNIQ_CHANNEL_URL } from '@/lib/uniq/channel';
 import { refStats, type RefStats } from '@/lib/uniq/referral';
 import { prisma } from '@/lib/prisma';
@@ -13,8 +16,10 @@ export const dynamic = 'force-dynamic';
 // Section «Уникализатор»: hands a short-lived token for the VPS (uniq.thesashatoyz.com),
 // which does the upload, the ffmpeg work and the 5-per-video limit itself.
 //
-//   GET /api/cabinet/uniq → { token, url, max, free, plan, ref } | { error, code }. Tier 2-3 unlimited; everyone else
+//   GET /api/cabinet/uniq → { token, url, max, free, plan, ref, offer, name, seller, legacy, until } | { error, code }.
+//   Tier 2-3 unlimited; paid «Безлимит» (uniq_grant, Danya sells it) d videos a day; everyone else
 //   (tier 1, «Поток спроса», no tariff) is on the free plan: 1 video a week + 1 per friend (up to 5), 2 versions.
+//   The standalone page on uniq.thesashatoyz.com calls it cross-origin (?refresh=1 + x-tg-init-data), hence CORS.
 //
 // Identity is signed only (x-tg-init-data or kb_session cookie), never a bare ?telegramId.
 
@@ -49,7 +54,15 @@ function nameFromInitData(initData: string | null, id: number): string | undefin
   }
 }
 
+export function OPTIONS(request: NextRequest) {
+  return uniqPreflight(request.headers.get('origin'));
+}
+
 export async function GET(request: NextRequest) {
+  return withUniqCors(request.headers.get('origin'), await gate(request));
+}
+
+async function gate(request: NextRequest): Promise<NextResponse> {
   const id = verifiedViewer(request);
   if (!id) return fail(401, 'auth', 'Войди через Telegram, чтобы открыть уникализатор.');
 
@@ -77,11 +90,18 @@ export async function GET(request: NextRequest) {
     } catch (err) { console.error('[uniq] open source save failed:', err); }
   }
 
+  // Paid «Безлимит» bought from Danya (uniq_grant). Course students do not need it.
+  let grant: Grant | null = null;
+  if (!asFree && !uniqPaid(id, tiers)) {
+    try { grant = await activeGrant(id); } catch (err) { console.error('[uniq] grant check failed:', err); }
+  }
+  const unlimited = !asFree && (uniqPaid(id, tiers) || !!grant);
+
   // Until Sasha opens it to everyone (UNIQ_OPEN=1): students, tier 3, testers only.
-  if (!asFree && !uniqPaid(id, tiers) && !uniqTabVisible(id, undefined, tiers)) return fail(403, 'paid', 'Уникализатор открыт ученикам курса «Новый уровень».');
+  if (!asFree && !unlimited && !uniqTabVisible(id, undefined, tiers)) return fail(403, 'paid', 'Уникализатор открыт ученикам курса «Новый уровень».');
 
   // Free users: subscription to the channel is the price. Telegram outage → let them through.
-  if (!uniqPaid(id, tiers) || asFree) {
+  if (!unlimited) {
     const checked = q.get('checked') === '1';
     // auto=1: the subscribe screen re-checking by itself (on return from the channel and every few
     // seconds). A miss is not logged, or the funnel would count every poll.
@@ -103,12 +123,12 @@ export async function GET(request: NextRequest) {
     return fail(500, 'not_configured', 'Уникализатор ещё не настроен. Напиши Саше.');
   }
   // Name is cosmetic (VPS logs); taken only when initData is the identity source.
-  const free = asFree || !uniqPaid(id, tiers);
+  const free = !unlimited;
   let ref: RefStats | null = null;
   if (free) {
     try { ref = await refStats(id); } catch (err) { console.error('[uniq] referral stats failed:', err); }
   }
-  const plan = uniqPlan(free ? 'free' : 'course', ref?.credited || 0);
+  const plan = free ? uniqPlan('free', ref?.credited || 0) : grant && !uniqPaid(id, tiers) ? uniqPlan('grant', 0, await paidLimits()) : uniqPlan('course');
   // A/B offer on the final screen (free plan only): «Новый уровень» / «Поток Спроса» / «Личный бренд на 360».
   // Tier 1 students see 360 (the step up); «Поток» buyers split course / 360; the rest split three ways by uid.
   let offer: Offer | null = null;
@@ -118,9 +138,15 @@ export async function GET(request: NextRequest) {
     const pool: Offer[] = 'uroven' in tiers ? ['360'] : 'potok' in tiers ? ['uroven', '360'] : ['uroven', 'potok', '360'];
     offer = forced && (OFFERS as readonly string[]).includes(forced) ? (forced as Offer) : pool[id % pool.length];
   }
-  const token = signUniqToken({ uid: id, name: nameFromInitData(request.headers.get('x-tg-init-data'), id), plan }, secret);
+  const name = nameFromInitData(request.headers.get('x-tg-init-data'), id);
+  const token = signUniqToken({ uid: id, name, plan }, secret);
+  // The /uniq page in the cabinet is now an opener for the standalone page; UNIQ_LEGACY_PAGE=1 (or
+  // ?legacy=1 for admins) keeps the old in-cabinet page as a rollback.
+  const legacy = process.env.UNIQ_LEGACY_PAGE === '1' || (q.get('legacy') === '1' && UNIQ_ADMINS.has(id));
+  // Telegram username of the seller of «Безлимит» (Danya); empty hides the buy button.
+  const seller = (process.env.UNIQ_SELLER_TG || '').replace(/^@/, '').replace(/[^A-Za-z0-9_]/g, '');
   return NextResponse.json(
-    { token, url: process.env.UNIQ_URL || 'https://uniq.thesashatoyz.com', max: plan.v, free, plan, ref, offer },
+    { token, url: process.env.UNIQ_URL || 'https://uniq.thesashatoyz.com', max: plan.v, free, plan, ref, offer, name: name || null, seller, legacy, until: grant?.untilMs ?? null },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }
