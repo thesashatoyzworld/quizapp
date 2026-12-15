@@ -144,7 +144,7 @@ async function gate(request: NextRequest): Promise<NextResponse> {
   // ?legacy=1 for admins) keeps the old in-cabinet page as a rollback.
   const legacy = process.env.UNIQ_LEGACY_PAGE === '1' || (q.get('legacy') === '1' && UNIQ_ADMINS.has(id));
   // Telegram username of the seller of «Безлимит» (Danya); empty hides the buy button.
-  const seller = (process.env.UNIQ_SELLER_TG || '').replace(/^@/, '').replace(/[^A-Za-z0-9_]/g, '');
+  const seller = (process.env.UNIQ_SELLER_TG || 'belyjsneg').replace(/^@/, '').replace(/[^A-Za-z0-9_]/g, '');
   return NextResponse.json(
     { token, url: process.env.UNIQ_URL || 'https://uniq.thesashatoyz.com', max: plan.v, free, plan, ref, offer, name: name || null, seller, legacy, until: grant?.untilMs ?? null },
     { headers: { 'Cache-Control': 'no-store' } },
