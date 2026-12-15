@@ -6,8 +6,6 @@ export type GrantEvent =
   | { type: 'uniq_revoke'; at: string; meta: { uid: number | string; by: string; note?: string | null } };
 
 export const DAY_MS = 864e5;
-export const GRANT_DAYS_MAX = 366;
-export const GRANT_RUB_MAX = 100_000;
 
 /**
  * Pure: the active grant among one person's events. `at` is created_at as text

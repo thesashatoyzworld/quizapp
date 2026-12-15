@@ -17,6 +17,9 @@ import { SOURCES, SOURCE_LABEL } from '@/lib/studio/donory';
 import { LIB_BASES, type LibBase } from '@/lib/studio/library';
 import { guideMarkdown } from '@/lib/studio/guide';
 import { guideToMarkdown } from '@/lib/studio/carousel-guide';
+import { uniqFeedback, uniqGrant, uniqPaidList, uniqReply, uniqRevoke, uniqSetPlan, uniqStats } from '@/lib/uniq/admin';
+import { canUseUniqTools } from '@/lib/uniq/admin-rules';
+import { PAID_D_MAX, PAID_V_MAX } from '@/lib/uniq/access';
 import {
   STAGES, STAGE_LABEL, addDays, aggregateVariants, fmt, localDate, weekStart, type Actor, type Kind, type Stage,
 } from '@/lib/studio/view';
@@ -261,7 +264,49 @@ function buildServer(actor: Actor, screenUrl: ScreenUrl) {
     inputSchema: { limit: z.number().int().min(1).max(200).optional() },
   }, safe(async ({ limit }: { limit?: number }) => ({ log: await donorLog(limit ?? 30) })));
 
+  registerUniqTools(server, actor);
   return server;
+}
+
+/** Уникализатор (Danya runs it and its paid «Безлимит»): stats, feedback, replies, grants. */
+function registerUniqTools(server: McpServer, actor: Actor) {
+  if (!canUseUniqTools(actor)) return;
+  const userRef = z.string().min(1).max(64);
+
+  server.registerTool('uniq_stats', {
+    description: 'Уникализатор: статистика по дням с сервера (ролики, люди, версии, время обработки, ожидание в очереди, отказы, воронка бесплатных, кнопки) и очередь сейчас. days 1-60, по умолчанию 7.',
+    inputSchema: { days: z.number().int().min(1).max(60).optional() },
+  }, safe(async ({ days }: { days?: number }) => (await uniqStats(days ?? 7)).text));
+
+  server.registerTool('uniq_feedback', {
+    description: 'Уникализатор: обратная связь со страницы и сообщения боту про уникализатор/оплату, новые сверху: дата, от кого, uid, текст. uid нужен для uniq_reply. days 1-90 (14), limit 1-200 (30).',
+    inputSchema: { days: z.number().int().min(1).max(90).optional(), limit: z.number().int().min(1).max(200).optional() },
+  }, safe(async ({ days, limit }: { days?: number; limit?: number }) => ({ items: await uniqFeedback(days ?? 14, limit ?? 30) })));
+
+  server.registerTool('uniq_reply', {
+    description: 'Уникализатор: ответить человеку в бот Саши. Можно только тем, кто писал обратную связь или боту за 30 дней или покупал безлимит; до 5 ответов человеку в сутки. Сообщение придёт с пометкой, что это ответ на обратную связь. uid из uniq_feedback.',
+    inputSchema: { uid: z.string().regex(/^\d{3,15}$/, 'Telegram id цифрами'), text: z.string().min(1).max(3000) },
+  }, safe(async ({ uid, text }: { uid: string; text: string }) => uniqReply(actor, uid, text)));
+
+  server.registerTool('uniq_grant', {
+    description: 'Уникализатор: включить платный «Безлимит» после оплаты. user = Telegram id или @username (username находится, только если человек писал боту), days 1-366, rub = сколько заплатил (для учёта выручки 50/50), note = комментарий. Если безлимит уже идёт, дни добавляются к его концу. Человеку придёт сообщение в бот с кнопкой.',
+    inputSchema: { user: userRef, days: z.number().int().min(1).max(366), rub: z.number().int().min(0).max(100000), note: z.string().max(500).optional() },
+  }, safe(async ({ user, days, rub, note }: { user: string; days: number; rub: number; note?: string }) => uniqGrant(actor, user, days, rub, note)));
+
+  server.registerTool('uniq_revoke', {
+    description: 'Уникализатор: выключить «Безлимит» человеку (возврат, ошибка). user = Telegram id или @username. Человеку ничего не пишется.',
+    inputSchema: { user: userRef, note: z.string().max(500).optional() },
+  }, safe(async ({ user, note }: { user: string; note?: string }) => uniqRevoke(actor, user, note)));
+
+  server.registerTool('uniq_paid_list', {
+    description: 'Уникализатор: кто на «Безлимите» (активные и истёкшие за 60 дней) и выручка: всего, за этот месяц, деление 50/50 Даня/Саша.',
+    inputSchema: {},
+  }, safe(async () => uniqPaidList()));
+
+  server.registerTool('uniq_set_plan', {
+    description: `Уникализатор: лимиты «Безлимита». d = роликов в сутки (1-${PAID_D_MAX}), v = версий на ролик (1-${PAID_V_MAX}). Без параметров покажет текущие. Курс и бесплатный тариф не меняются.`,
+    inputSchema: { d: z.number().int().min(1).max(PAID_D_MAX).optional(), v: z.number().int().min(1).max(PAID_V_MAX).optional() },
+  }, safe(async ({ d, v }: { d?: number; v?: number }) => uniqSetPlan(actor, d, v)));
 }
 
 async function handle(request: Request): Promise<Response> {
