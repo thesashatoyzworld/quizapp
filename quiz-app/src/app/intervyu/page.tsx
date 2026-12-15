@@ -9,11 +9,13 @@ import { waitForTelegramWebApp } from '@/lib/telegram-ready';
 type Extra =
   | { kind: 'choice'; key: string; label: string; options: string[] }
   | { kind: 'nick'; key: string; label: string; placeholder: string };
-type Question = { title: string; body: string; extra: Extra | null };
+type Question = { title: string; body: string; hint?: string; extra: Extra | null };
+type Followup = { state: 'followup'; intro: string; questions: Question[]; step: number; answered: number[]; name: string | null };
 type Data =
   | { state: 'noaccess'; text: string }
   | { state: 'done'; preamble: string }
-  | { state: 'open'; preamble: string; questions: Question[]; step: number; answered: number[]; name: string | null };
+  | { state: 'open'; preamble: string; questions: Question[]; step: number; answered: number[]; name: string | null }
+  | Followup;
 
 const MAX_REC_SEC = 8 * 60;
 const MIME = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'];
@@ -37,7 +39,7 @@ function haptic(kind: 'light' | 'success' | 'error') {
 export default function IntervyuPage() {
   const [data, setData] = useState<Data | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [view, setView] = useState<'intro' | 'q' | 'done'>('intro');
+  const [view, setView] = useState<'intro' | 'q' | 'fuintro' | 'fu' | 'done'>('intro');
   const [step, setStep] = useState(0);
   const [maxStep, setMaxStep] = useState(0);
   const initData = useRef('');
@@ -60,6 +62,7 @@ export default function IntervyuPage() {
         if (!j.ok) { setLoadErr(j.error || 'Не получилось открыть интервью.'); return; }
         setData(j as Data);
         if (j.state === 'done') setView('done');
+        if (j.state === 'followup') { setStep(j.step); setView(j.answered.length ? 'fu' : 'fuintro'); }
         if (j.state === 'open') {
           setStep(j.step); setMaxStep(j.step);
           if (j.step > 0 || j.answered.length) setView('q');
@@ -95,10 +98,39 @@ export default function IntervyuPage() {
           onBack={step > 0 ? () => setStep(step - 1) : null}
           onForward={step < maxStep ? () => setStep(step + 1) : null}
           onSaved={(r) => {
+            if (r.followup) { setData(r.followup); setStep(r.followup.step); setView('fuintro'); window.scrollTo({ top: 0 }); return; }
             if (r.done) { setView('done'); return; }
             const next = step + 1;
             setMaxStep((m) => Math.max(m, next));
             setStep(next);
+            window.scrollTo({ top: 0 });
+          }}
+        />
+      )}
+
+      {data?.state === 'followup' && view === 'fuintro' && (
+        <section className="iv-intro">
+          <div className="iv-kicker">Почти всё</div>
+          <h1 className="iv-h1">Пара уточнений</h1>
+          <p className="iv-p">{data.intro}</p>
+          <p className="iv-p">{data.questions.length === 1 ? 'один вопрос' : `${data.questions.length} вопроса`}, и всё.</p>
+          <button className="iv-main" onClick={() => { haptic('light'); setView('fu'); }}>Ответить</button>
+        </section>
+      )}
+
+      {data?.state === 'followup' && view === 'fu' && (
+        <QuestionScreen
+          key={'fu' + step}
+          q={data.questions[step]}
+          step={step}
+          total={data.questions.length}
+          followup
+          headers={headers}
+          onBack={null}
+          onForward={null}
+          onSaved={(r) => {
+            if (r.done || typeof r.step !== 'number') { setView('done'); return; }
+            setStep(r.step);
             window.scrollTo({ top: 0 });
           }}
         />
@@ -156,6 +188,8 @@ export default function IntervyuPage() {
         .iv-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width .3s; }
         .iv-title { font-family: 'Archivo', system-ui, sans-serif; font-weight: 900; font-size: 26px; letter-spacing: -0.02em; line-height: 1.1; margin: 0 0 12px; }
         .iv-body { font-size: 16px; line-height: 1.5; margin: 0 0 22px; color: var(--text); text-wrap: pretty; }
+        .iv-body:has(+ .iv-qhint) { margin-bottom: 10px; }
+        .iv-qhint { font-size: 14px; line-height: 1.4; font-weight: 600; color: var(--accent); margin: 0 0 20px; }
 
         .iv-rec {
           display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 12px 16px;
@@ -196,11 +230,11 @@ export default function IntervyuPage() {
   );
 }
 
-function QuestionScreen({ q, step, total, headers, onBack, onForward, onSaved }: {
-  q: Question; step: number; total: number;
+function QuestionScreen({ q, step, total, followup = false, headers, onBack, onForward, onSaved }: {
+  q: Question; step: number; total: number; followup?: boolean;
   headers: () => Record<string, string>;
   onBack: (() => void) | null; onForward: (() => void) | null;
-  onSaved: (r: { done?: boolean }) => void;
+  onSaved: (r: { done?: boolean; step?: number; followup?: Followup }) => void;
 }) {
   const [rec, setRec] = useState<'idle' | 'on' | 'has'>('idle');
   const [sec, setSec] = useState(0);
@@ -257,7 +291,7 @@ function QuestionScreen({ q, step, total, headers, onBack, onForward, onSaved }:
     if (!ready || busy) return;
     setBusy(true); setErr(null);
     const f = new FormData();
-    f.set('step', String(step));
+    f.set(followup ? 'fu' : 'step', String(step));
     if (text.trim()) f.set('text', text.trim());
     if (extra.trim()) f.set('extra', extra.trim());
     if (blob) {
@@ -281,13 +315,14 @@ function QuestionScreen({ q, step, total, headers, onBack, onForward, onSaved }:
     <section>
       <div className="iv-top">
         <button className="iv-nav" onClick={onBack ?? undefined} disabled={!onBack || busy}>‹ назад</button>
-        <span className="iv-count">вопрос {step + 1} из {total}</span>
+        <span className="iv-count">{followup ? 'уточнение' : 'вопрос'} {step + 1} из {total}</span>
         <button className="iv-nav" onClick={onForward ?? undefined} disabled={!onForward || busy}>вперёд ›</button>
       </div>
       <div className="iv-bar"><i style={{ width: `${(step / total) * 100}%` }} /></div>
 
       <h1 className="iv-title">{q.title}</h1>
       <p className="iv-body">{q.body}</p>
+      {q.hint && <p className="iv-qhint">{q.hint}</p>}
 
       {canRecord && rec === 'idle' && (
         <button className="iv-rec" onClick={start} disabled={busy}>
@@ -334,7 +369,7 @@ function QuestionScreen({ q, step, total, headers, onBack, onForward, onSaved }:
       )}
 
       {err && <div className="iv-err" role="alert">{err}</div>}
-      {busy && blob && <p className="iv-hint" aria-live="polite">Расшифровываю голосовое, это до минуты…</p>}
+      {busy && (blob || (!followup && step + 1 === total)) && <p className="iv-hint" aria-live="polite">{!followup && step + 1 === total ? (blob ? 'Расшифровываю и читаю твои ответы, это до минуты…' : 'Читаю твои ответы, это до минуты…') : 'Расшифровываю голосовое, это до минуты…'}</p>}
 
       <div className="iv-foot">
         <button className="iv-main" onClick={send} disabled={!ready || busy}>
