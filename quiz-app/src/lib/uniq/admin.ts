@@ -7,6 +7,9 @@ import { StudioError } from '@/lib/studio/store';
 import { signUniqAdminToken } from './token';
 import { activeGrant, allGrantEvents, hadGrant, summarize, writeGrant, writeRevoke } from './grants';
 import { paidLimits, savePaidLimits } from './paid-plan';
+import { freePlan, saveFreePlan } from './free-plan';
+import { freeWeekMax, type FreePlan } from './access';
+import { UNIQ_OWNER_TG } from './owner';
 import {
   CONTACT_DAYS, REPLY_PREFIX, ddmm, formatStats, grantBlocked, parseUserRef, replyBlocked, revenue, type VpsStats,
 } from './admin-rules';
@@ -131,4 +134,28 @@ export async function uniqSetPlan(actor: string, d?: number, v?: number) {
   if (d === undefined && v === undefined) return { plan: await paidLimits(), changed: false };
   const plan = await savePaidLimits({ ...(d !== undefined ? { d } : {}), ...(v !== undefined ? { v } : {}) }, actor);
   return { plan, changed: true, note: 'новые лимиты применяются к токенам, выданным после изменения (до 60 с кэша + до 2 ч жизни старого токена)' };
+}
+
+
+export async function uniqSetFreePlan(actor: string, patch: Partial<FreePlan>) {
+  const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<FreePlan>;
+  if (!Object.keys(clean).length) return { free: await freePlan(), changed: false };
+  const free = await saveFreePlan(clean, actor);
+  return {
+    free, changed: true, maxPerWeek: freeWeekMax(free),
+    note: 'применяется к токенам, выданным после изменения (до 60 с кэша + до 2 ч жизни старого токена); requireChannel сразу на входе',
+  };
+}
+
+export async function uniqGetSettings() {
+  const [paid, free] = await Promise.all([paidLimits(), freePlan()]);
+  const seller = (process.env.UNIQ_SELLER_TG || 'belyjsneg').replace(/^@/, '');
+  return {
+    paid: { perDay: paid.d, versions: paid.v, priority: true, seller: seller ? `@${seller}` : 'кнопка скрыта', price: 'цена и текст кнопки на странице (репо uniq, web/src/App.tsx PaidCard)' },
+    free: { ...free, maxPerWeek: freeWeekMax(free) },
+    course: 'Новый уровень т2/т3, бронь 360, админы: без лимита, 5 версий, без очереди',
+    offers: 'какой оффер показывать бесплатным, выбирает страница: репо uniq, web/src/offers.ts',
+    notices: `отзывы со страницы и алерты «сервер не отвечает» идут в Телеграм id ${UNIQ_OWNER_TG}`,
+    change: 'uniq_set_plan (платный), uniq_set_free_plan (бесплатный)',
+  };
 }

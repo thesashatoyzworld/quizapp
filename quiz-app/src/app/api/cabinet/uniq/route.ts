@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifiedViewer } from '@/lib/reels/store';
 import { tiersForTelegram } from '@/lib/kb/tier';
 import { signUniqToken } from '@/lib/uniq/token';
-import { uniqPaid, uniqPlan, uniqTabVisible, UNIQ_ADMINS } from '@/lib/uniq/access';
+import { boughtFrom, uniqPaid, uniqPlan, uniqTabVisible, UNIQ_ADMINS, type FreePlan } from '@/lib/uniq/access';
+import { freePlan } from '@/lib/uniq/free-plan';
 import { activeGrant, type Grant } from '@/lib/uniq/grants';
 import { paidLimits } from '@/lib/uniq/paid-plan';
 import { uniqPreflight, withUniqCors } from '@/lib/uniq/cors';
@@ -16,9 +17,12 @@ export const dynamic = 'force-dynamic';
 // Section «Уникализатор»: hands a short-lived token for the VPS (uniq.thesashatoyz.com),
 // which does the upload, the ffmpeg work and the 5-per-video limit itself.
 //
-//   GET /api/cabinet/uniq → { token, url, max, free, plan, ref, offer, name, seller, legacy, until } | { error, code }.
+//   GET /api/cabinet/uniq → { token, url, max, free, plan, ref, offer, bought, freePlan, name, seller, legacy, until } | { error, code }.
 //   Tier 2-3 unlimited; paid «Безлимит» (uniq_grant, Danya sells it) d videos a day; everyone else
-//   (tier 1, «Поток спроса», no tariff) is on the free plan: 1 video a week + 1 per friend (up to 5), 2 versions.
+//   (tier 1, «Поток спроса», no tariff) is on the free plan (settings by Danya, free-plan.ts; at launch
+//   1 video a week + 1 per friend up to 5, 2 versions, channel subscription required).
+//   bought = facts for the offer on the uniq page (Danya picks the offer there, web/src/offers.ts);
+//   offer = the old cabinet-side pick, kept so pages that do not read bought yet keep working.
 //   The standalone page on uniq.thesashatoyz.com calls it cross-origin (?refresh=1 + x-tg-init-data), hence CORS.
 //
 // Identity is signed only (x-tg-init-data or kb_session cookie), never a bare ?telegramId.
@@ -100,8 +104,9 @@ async function gate(request: NextRequest): Promise<NextResponse> {
   // Until Sasha opens it to everyone (UNIQ_OPEN=1): students, tier 3, testers only.
   if (!asFree && !unlimited && !uniqTabVisible(id, undefined, tiers)) return fail(403, 'paid', 'Уникализатор открыт ученикам курса «Новый уровень».');
 
-  // Free users: subscription to the channel is the price. Telegram outage → let them through.
-  if (!unlimited) {
+  const fp: FreePlan = await freePlan();
+  // Free users: subscription to the channel is the price (unless Danya turned it off). Telegram outage → let them through.
+  if (!unlimited && fp.requireChannel) {
     const checked = q.get('checked') === '1';
     // auto=1: the subscribe screen re-checking by itself (on return from the channel and every few
     // seconds). A miss is not logged, or the funnel would count every poll.
@@ -126,9 +131,9 @@ async function gate(request: NextRequest): Promise<NextResponse> {
   const free = !unlimited;
   let ref: RefStats | null = null;
   if (free) {
-    try { ref = await refStats(id); } catch (err) { console.error('[uniq] referral stats failed:', err); }
+    try { ref = await refStats(id, fp.friendCap); } catch (err) { console.error('[uniq] referral stats failed:', err); }
   }
-  const plan = free ? uniqPlan('free', ref?.credited || 0) : grant && !uniqPaid(id, tiers) ? uniqPlan('grant', 0, await paidLimits()) : uniqPlan('course');
+  const plan = free ? uniqPlan('free', ref?.credited || 0, undefined, fp) : grant && !uniqPaid(id, tiers) ? uniqPlan('grant', 0, await paidLimits()) : uniqPlan('course');
   // A/B offer on the final screen (free plan only): «Новый уровень» / «Поток Спроса» / «Личный бренд на 360».
   // Tier 1 students see 360 (the step up); «Поток» buyers split course / 360; the rest split three ways by uid.
   let offer: Offer | null = null;
@@ -146,7 +151,7 @@ async function gate(request: NextRequest): Promise<NextResponse> {
   // Telegram username of the seller of «Безлимит» (Danya); empty hides the buy button.
   const seller = (process.env.UNIQ_SELLER_TG || 'belyjsneg').replace(/^@/, '').replace(/[^A-Za-z0-9_]/g, '');
   return NextResponse.json(
-    { token, url: process.env.UNIQ_URL || 'https://uniq.thesashatoyz.com', max: plan.v, free, plan, ref, offer, name: name || null, seller, legacy, until: grant?.untilMs ?? null },
+    { token, url: process.env.UNIQ_URL || 'https://uniq.thesashatoyz.com', max: plan.v, free, plan, ref, offer, bought: boughtFrom(tiers), freePlan: fp, name: name || null, seller, legacy, until: grant?.untilMs ?? null },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }

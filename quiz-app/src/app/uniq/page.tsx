@@ -6,6 +6,7 @@ import { trackSection } from '@/lib/cabinet-track';
 import { previewAs } from '@/lib/uniq/preview';
 import OpenInBrowser from '@/components/OpenInBrowser';
 import { buildOpenerUrl, type TgLaunch } from '@/lib/uniq/opener';
+import type { Bought } from '@/lib/uniq/access';
 
 // Section «Уникализатор»: one reel in, up to 5 slightly different versions out.
 // The cabinet only does the gate (login, access, channel subscription) and hands a signed token
@@ -32,7 +33,7 @@ type RefStats = { link: string; invited: number; credited: number; cap: number }
 type Plan = { w: number; v: number };
 type Week = { limit: number; used: number; nextAt: number | null };
 type Offer = 'uroven' | 'potok' | '360';
-type Access = { token: string; url: string; max: number; free?: boolean; plan?: Plan; ref?: RefStats | null; offer?: Offer | null };
+type Access = { token: string; url: string; max: number; free?: boolean; plan?: Plan; ref?: RefStats | null; offer?: Offer | null; bought?: Bought | null; freePlan?: unknown };
 // Gate extras for the opener: who, who sells «Безлимит», whether to stay on the legacy page.
 type Gate = { name: string | null; seller: string; legacy: boolean; until: number | null };
 
@@ -101,7 +102,7 @@ function UniqInner() {
     if (!a || gate.current.legacy) return false;
     const qs = new URLSearchParams(window.location.search);
     const url = buildOpenerUrl(a.token, {
-      free: !!a.free, plan: a.plan ?? null, ref: a.ref ?? null, offer: a.offer ?? null, max: a.max,
+      free: !!a.free, plan: a.plan ?? null, ref: a.ref ?? null, offer: a.offer ?? null, bought: a.bought ?? null, freePlan: a.freePlan ?? null, max: a.max,
       name: gate.current.name, src: qs.get('src'), cta: qs.get('cta'), seller: gate.current.seller,
       until: gate.current.until, ...(previewAs() ? { as: 'free' as const } : {}),
     }, window.location.hash, tgRef.current as TgLaunch);
@@ -122,7 +123,7 @@ function UniqInner() {
     const res = await fetch(`/api/cabinet/uniq${p.toString() ? `?${p}` : ''}`, { headers, credentials: 'same-origin', cache: 'no-store' });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.token) {
-      access.current = { token: data.token, url: String(data.url).replace(/\/+$/, ''), max: data.max || 5, free: !!data.free, plan: data.plan, ref: data.ref || null, offer: ['uroven', 'potok', '360'].includes(data.offer) ? data.offer : null };
+      access.current = { token: data.token, url: String(data.url).replace(/\/+$/, ''), max: data.max || 5, free: !!data.free, plan: data.plan, ref: data.ref || null, offer: ['uroven', 'potok', '360'].includes(data.offer) ? data.offer : null, bought: data.bought ?? null, freePlan: data.freePlan ?? null };
       setAcc(access.current);
       setMax(access.current.max);
       gate.current = { name: typeof data.name === 'string' ? data.name : null, seller: typeof data.seller === 'string' ? data.seller : '', legacy: !!data.legacy, until: typeof data.until === 'number' ? data.until : null };

@@ -10,7 +10,10 @@ export type OpenerCtx = {
   free: boolean;
   plan: unknown;
   ref: unknown;
+  /** Old cabinet-side pick; the uniq page now picks from bought (web/src/offers.ts). */
   offer: string | null;
+  bought?: { uroven: number; potok: boolean; r360: boolean } | null;
+  freePlan?: unknown;
   max: number;
   name: string | null;
   src: string | null;

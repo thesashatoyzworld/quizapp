@@ -17,9 +17,9 @@ import { SOURCES, SOURCE_LABEL } from '@/lib/studio/donory';
 import { LIB_BASES, type LibBase } from '@/lib/studio/library';
 import { guideMarkdown } from '@/lib/studio/guide';
 import { guideToMarkdown } from '@/lib/studio/carousel-guide';
-import { uniqFeedback, uniqGrant, uniqPaidList, uniqReply, uniqRevoke, uniqSetPlan, uniqStats } from '@/lib/uniq/admin';
+import { uniqFeedback, uniqGetSettings, uniqGrant, uniqPaidList, uniqReply, uniqRevoke, uniqSetFreePlan, uniqSetPlan, uniqStats } from '@/lib/uniq/admin';
 import { canUseUniqTools } from '@/lib/uniq/admin-rules';
-import { PAID_D_MAX, PAID_V_MAX } from '@/lib/uniq/access';
+import { FREE_LIMITS, PAID_D_MAX, PAID_V_MAX } from '@/lib/uniq/access';
 import {
   STAGES, STAGE_LABEL, addDays, aggregateVariants, fmt, localDate, weekStart, type Actor, type Kind, type Stage,
 } from '@/lib/studio/view';
@@ -307,6 +307,23 @@ function registerUniqTools(server: McpServer, actor: Actor) {
     description: `Уникализатор: лимиты «Безлимита». d = роликов в сутки (1-${PAID_D_MAX}), v = версий на ролик (1-${PAID_V_MAX}). Без параметров покажет текущие. Курс и бесплатный тариф не меняются.`,
     inputSchema: { d: z.number().int().min(1).max(PAID_D_MAX).optional(), v: z.number().int().min(1).max(PAID_V_MAX).optional() },
   }, safe(async ({ d, v }: { d?: number; v?: number }) => uniqSetPlan(actor, d, v)));
+
+  const L = FREE_LIMITS;
+  server.registerTool('uniq_set_free_plan', {
+    description: `Уникализатор: настройки бесплатного тарифа. perWeek = роликов в неделю без друзей (${L.perWeek[0]}-${L.perWeek[1]}), versions = версий на ролик (${L.versions[0]}-${L.versions[1]}), friendBonus = +роликов в неделю за каждого засчитанного друга (${L.friendBonus[0]}-${L.friendBonus[1]}, 0 = друзья ничего не дают), friendCap = сколько друзей засчитывается максимум (${L.friendCap[0]}-${L.friendCap[1]}), requireChannel = нужна ли подписка на канал. Передавай только то, что меняешь; без параметров покажет текущие. Сейчас по умолчанию 1 в неделю, 2 версии, +1 за друга, до 4 друзей, подписка нужна.`,
+    inputSchema: {
+      perWeek: z.number().int().min(L.perWeek[0]).max(L.perWeek[1]).optional(),
+      versions: z.number().int().min(L.versions[0]).max(L.versions[1]).optional(),
+      friendBonus: z.number().int().min(L.friendBonus[0]).max(L.friendBonus[1]).optional(),
+      friendCap: z.number().int().min(L.friendCap[0]).max(L.friendCap[1]).optional(),
+      requireChannel: z.boolean().optional(),
+    },
+  }, safe(async (p: { perWeek?: number; versions?: number; friendBonus?: number; friendCap?: number; requireChannel?: boolean }) => uniqSetFreePlan(actor, p)));
+
+  server.registerTool('uniq_get_settings', {
+    description: 'Уникализатор: текущие настройки: лимиты «Безлимита», бесплатный тариф, кто продаёт, куда идут отзывы и алерты, где на странице выбираются офферы.',
+    inputSchema: {},
+  }, safe(async () => uniqGetSettings()));
 }
 
 async function handle(request: Request): Promise<Response> {
