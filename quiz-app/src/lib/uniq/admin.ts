@@ -111,15 +111,19 @@ type PaidReport = {
   sums: { allRub: number; month: string; monthRub: number; monthPays: number; split: { all: { danya: number; sasha: number }; month: { danya: number; sasha: number } } };
 };
 type PaidSettings = { d: number; v: number; p: number; priceRub: number; days: number; payUrl: string };
-export type UniqPlanPatch = Partial<PaidSettings> & { paySecret?: string };
+/** A plan of the uniq server catalog (repo uniq, pay.js checkPlan). */
+export type UniqPlan = { id: string; name?: string; priceRub?: number; days?: number; d?: number; v?: number; p?: 0 | 1; paidText?: string };
+type Webhook = { on: boolean; prodamus?: boolean; own?: boolean; from?: string | null };
+type SettingsReply = { paid: PaidSettings; plans?: UniqPlan[]; webhook: Webhook };
+export type UniqPlanPatch = Partial<PaidSettings> & { paySecret?: string; plan?: UniqPlan; removePlan?: string };
 
-export async function uniqGrant(actor: string, user: string, days?: number, rub?: number, note?: string) {
+export async function uniqGrant(actor: string, user: string, days?: number, rub?: number, note?: string, plan?: string) {
   const why = grantBlocked(days, rub);
   if (why) throw new StudioError(why);
   const who = await resolveUser(user);
   // The uniq server extends paid.json and tells the person in the bot itself.
   const g = await uniqVps<{ untilMs: number; days: number; rub: number }>('/api/admin/grant', {
-    uid: String(who.id), ...(days !== undefined ? { days } : {}), ...(rub !== undefined ? { rub } : {}), by: actor, ...(note?.trim() ? { note: note.trim() } : {}),
+    uid: String(who.id), ...(plan ? { plan } : {}), ...(days !== undefined ? { days } : {}), ...(rub !== undefined ? { rub } : {}), by: actor, ...(note?.trim() ? { note: note.trim() } : {}),
   });
   return { ok: true, user: who.label, until: ddmm(g.untilMs, true), days: g.days, rub: g.rub, notified: 'человеку ушло сообщение в бот (если он запускал бота)' };
 }
@@ -151,13 +155,21 @@ export async function uniqPaidList() {
 }
 
 export async function uniqSetPlan(actor: string, patch: UniqPlanPatch) {
-  const { paySecret, ...rest } = patch;
+  const { paySecret, plan, removePlan, ...rest } = patch;
   const paid = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
-  if (!Object.keys(paid).length && paySecret === undefined) {
-    return { ...(await uniqVps<{ paid: PaidSettings; webhook: unknown }>('/api/admin/settings')), changed: false };
+  if (!Object.keys(paid).length && paySecret === undefined && plan === undefined && removePlan === undefined) {
+    return { ...(await uniqVps<SettingsReply>('/api/admin/settings')), changed: false };
   }
-  const r = await uniqVps<{ paid: PaidSettings; webhook: { on: boolean } }>('/api/admin/settings', { paid, ...(paySecret !== undefined ? { paySecret } : {}) });
-  return { plan: r.paid, webhook: r.webhook, changed: true, by: actor, note: 'сразу: лимиты платного считает сервер уникализатора, перевыдавать токены не нужно' };
+  const r = await uniqVps<SettingsReply>('/api/admin/settings', {
+    ...(Object.keys(paid).length ? { paid } : {}),
+    ...(paySecret !== undefined ? { paySecret } : {}),
+    ...(plan !== undefined ? { plan } : {}),
+    ...(removePlan !== undefined ? { removePlan } : {}),
+  });
+  return {
+    plans: r.plans, paid: r.paid, webhook: r.webhook, changed: true, by: actor,
+    note: 'сразу: тарифы, цены в ссылке Продамуса и лимиты считает сервер уникализатора, кабинет и токены не трогаются',
+  };
 }
 
 export async function uniqSetFreePlan(actor: string, patch: Partial<FreePlan>) {
@@ -175,11 +187,13 @@ export async function uniqGetSettings() {
   const seller = (process.env.UNIQ_SELLER_TG || 'belyjsneg').replace(/^@/, '');
   let paid: unknown;
   try {
-    const s = await uniqVps<{ paid: PaidSettings; webhook: { on: boolean; from: string | null } }>('/api/admin/settings');
+    const s = await uniqVps<SettingsReply>('/api/admin/settings');
     paid = {
-      perDay: s.paid.d || 'без лимита', versions: s.paid.v, priority: !!s.paid.p, priceRub: s.paid.priceRub, days: s.paid.days,
-      payUrl: s.paid.payUrl || `нет: кнопка ведёт в чат ${seller ? `@${seller}` : '(кнопка скрыта)'}`,
-      webhook: s.webhook.on ? `включён (секрет из ${s.webhook.from === 'env' ? '/etc/uniq.env' : 'uniq_set_plan'})` : 'выключен: задай paySecret в uniq_set_plan',
+      plans: s.plans ?? [],
+      payUrl: s.paid.payUrl || `пусто: оплата закрыта, кнопка ведёт в чат ${seller ? `@${seller}` : '(кнопка скрыта)'}`,
+      prodamus: 'оплата через Продамус Саши: ссылку собирает сервер уникализатора из тарифов, уведомление приходит в кабинет и пересылается на сервер',
+      ownWebhook: s.webhook.own ? `свой сервис включён (секрет из ${s.webhook.from === 'env' ? '/etc/uniq.env' : 'uniq_set_plan'})` : 'своего сервиса нет (необязательно)',
+      manualGrantLimits: { perDay: s.paid.d || 'без лимита', versions: s.paid.v, priority: !!s.paid.p, days: s.paid.days },
     };
   } catch (e) {
     paid = `не получилось спросить сервер уникализатора: ${e instanceof Error ? e.message : e}`;
@@ -190,6 +204,6 @@ export async function uniqGetSettings() {
     course: 'Новый уровень т2/т3, бронь 360, админы: без лимита, 5 версий, без очереди',
     offers: 'какой оффер показывать бесплатным, выбирает страница: репо uniq, web/src/offers.ts',
     notices: `отзывы со страницы и алерты «сервер не отвечает» идут в Телеграм id ${UNIQ_OWNER_TG}`,
-    change: 'uniq_set_plan (платный: лимиты, цена, ссылка оплаты, секрет вебхука), uniq_set_free_plan (бесплатный)',
+    change: 'uniq_set_plan (платный: тарифы plan / removePlan, ссылка оплаты, секрет своего вебхука), uniq_set_free_plan (бесплатный)',
   };
 }

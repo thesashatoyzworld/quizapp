@@ -17,7 +17,7 @@ import { SOURCES, SOURCE_LABEL } from '@/lib/studio/donory';
 import { LIB_BASES, type LibBase } from '@/lib/studio/library';
 import { guideMarkdown } from '@/lib/studio/guide';
 import { guideToMarkdown } from '@/lib/studio/carousel-guide';
-import { uniqFeedback, uniqGetSettings, uniqGrant, uniqPaidList, uniqReply, uniqRevoke, uniqSetFreePlan, uniqSetPlan, uniqStats } from '@/lib/uniq/admin';
+import { uniqFeedback, uniqGetSettings, uniqGrant, uniqPaidList, uniqReply, uniqRevoke, uniqSetFreePlan, uniqSetPlan, uniqStats, type UniqPlanPatch } from '@/lib/uniq/admin';
 import { canUseUniqTools } from '@/lib/uniq/admin-rules';
 import { FREE_LIMITS } from '@/lib/uniq/access';
 import {
@@ -289,9 +289,9 @@ function registerUniqTools(server: McpServer, actor: Actor) {
   }, safe(async ({ uid, text }: { uid: string; text: string }) => uniqReply(actor, uid, text)));
 
   server.registerTool('uniq_grant', {
-    description: 'Уникализатор: включить платный «Безлимит» вручную (оплата мимо вебхука, подарок, компенсация). user = Telegram id или @username (username находится, только если человек писал боту), days 1-366 (по умолчанию days из uniq_set_plan), rub = сколько заплатил (для выручки 50/50, по умолчанию 0), note = комментарий. Если безлимит уже идёт, дни добавляются к его концу. Человеку придёт сообщение в бот с кнопкой. Хранится на сервере уникализатора (paid.json).',
-    inputSchema: { user: userRef, days: z.number().int().min(1).max(366).optional(), rub: z.number().int().min(0).max(100000).optional(), note: z.string().max(500).optional() },
-  }, safe(async ({ user, days, rub, note }: { user: string; days?: number; rub?: number; note?: string }) => uniqGrant(actor, user, days, rub, note)));
+    description: 'Уникализатор: включить платный «Безлимит» вручную (оплата мимо вебхука, подарок, компенсация, оплата, которую сервер придержал: недоплата или удалённый тариф). user = Telegram id или @username (username находится, только если человек писал боту), plan = id тарифа (срок и лимиты тарифа; без plan лимиты из uniq_set_plan d/v/p), days 1-366 (по умолчанию из тарифа или days из uniq_set_plan), rub = сколько заплатил (для выручки 50/50, по умолчанию 0), note = комментарий. Если безлимит уже идёт, дни добавляются к его концу. Человеку придёт сообщение в бот с кнопкой. Хранится на сервере уникализатора (paid.json).',
+    inputSchema: { user: userRef, plan: z.string().regex(/^[a-z0-9]{1,20}$/).optional(), days: z.number().int().min(1).max(366).optional(), rub: z.number().int().min(0).max(100000).optional(), note: z.string().max(500).optional() },
+  }, safe(async ({ user, plan, days, rub, note }: { user: string; plan?: string; days?: number; rub?: number; note?: string }) => uniqGrant(actor, user, days, rub, note, plan)));
 
   server.registerTool('uniq_revoke', {
     description: 'Уникализатор: выключить «Безлимит» человеку (возврат, ошибка). user = Telegram id или @username. Человеку ничего не пишется.',
@@ -303,9 +303,21 @@ function registerUniqTools(server: McpServer, actor: Actor) {
     inputSchema: {},
   }, safe(async () => uniqPaidList()));
 
+  const uniqPlan = z.object({
+    id: z.string().regex(/^[a-z0-9]{1,20}$/, 'латиница в нижнем регистре и цифры, без _'),
+    name: z.string().min(3).max(120).optional(),
+    priceRub: z.number().int().min(99).max(20000).optional(),
+    days: z.number().int().min(1).max(366).optional(),
+    d: z.number().int().min(0).max(100).optional(),
+    v: z.number().int().min(1).max(5).optional(),
+    p: z.union([z.literal(0), z.literal(1)]).optional(),
+    paidText: z.string().max(500).optional(),
+  });
   server.registerTool('uniq_set_plan', {
-    description: 'Уникализатор: платный «Безлимит», настройки на сервере уникализатора, действуют сразу. d = роликов в сутки (0-100, 0 = без лимита), v = версий на ролик (1-5), p = 1 без очереди / 0 общая очередь, priceRub = цена на кнопке, days = дней за одну оплату, payUrl = ссылка на оплату (https://...; {uid} в ссылке заменится на Telegram id человека, иначе допишется ?uid=...; пустая строка = кнопка ведёт в чат продавца), paySecret = секрет вебхука оплаты POST /api/pay/webhook (от 16 символов; пустая строка выключает вебхук). Передавай только то, что меняешь; без параметров покажет текущие. Курс и бесплатный тариф не меняются.',
+    description: 'Уникализатор: платный «Безлимит», настройки на сервере уникализатора, действуют сразу, кабинет не трогается. Без параметров покажет текущие настройки и тарифы. ТАРИФЫ (что люди покупают через Продамус Саши): plan = {id, name, priceRub, days, d, v, p, paidText}, добавить новый или поправить существующий по id (передай id и только то, что меняешь; у нового обязательны name, priceRub, days). id = латиница и цифры без _, name = название товара в форме Продамуса и в чеке, priceRub 99-20000 = цена в ссылке Продамуса (ссылку собирает сервер уникализатора, новая цена действует со следующего нажатия кнопки), days = дней за оплату, d = роликов в сутки (0 = без лимита), v = версий 1-5, p = 1 без очереди, paidText = текст после оплаты. removePlan = id тарифа убрать (последний убрать нельзя). Деньги приходят на Продамус Саши, делятся 50/50 (uniq_paid_list); если оплачено меньше цены тарифа, безлимит не включается и тебе приходит алерт. payUrl = ссылка кнопки (по умолчанию https://uniq.thesashatoyz.com/pay?plan={plan}&u={uid}; пустая строка = оплата закрыта, кнопка ведёт в чат продавца). paySecret = секрет вебхука своего платёжного сервиса (необязательно, от 16 символов; пустая строка выключает; Продамус от него не зависит). d, v, p, priceRub, days без plan = лимиты ручной выдачи uniq_grant без тарифа. Курс и бесплатный тариф не меняются.',
     inputSchema: {
+      plan: uniqPlan.optional(),
+      removePlan: z.string().regex(/^[a-z0-9]{1,20}$/).optional(),
       d: z.number().int().min(0).max(100).optional(),
       v: z.number().int().min(1).max(5).optional(),
       p: z.union([z.literal(0), z.literal(1)]).optional(),
@@ -314,7 +326,7 @@ function registerUniqTools(server: McpServer, actor: Actor) {
       payUrl: z.union([z.literal(''), z.string().url().startsWith('https://').max(500)]).optional(),
       paySecret: z.union([z.literal(''), z.string().regex(/^\S{16,200}$/, 'от 16 символов без пробелов')]).optional(),
     },
-  }, safe(async (p: { d?: number; v?: number; p?: 0 | 1; priceRub?: number; days?: number; payUrl?: string; paySecret?: string }) => uniqSetPlan(actor, p)));
+  }, safe(async (p: UniqPlanPatch) => uniqSetPlan(actor, p)));
 
   const L = FREE_LIMITS;
   server.registerTool('uniq_set_free_plan', {
