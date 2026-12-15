@@ -59,10 +59,11 @@ test('paid: uroven tier ≥ 1 or admin', () => {
   assert.equal(uniqPaid(555, { uroven: 1 }), false);
   assert.equal(uniqPaid(555, { uroven: 2 }), true);
   assert.equal(uniqPaid(555, { uroven: 3 }), true);
-  assert.deepEqual(uniqPlan(true, 0), { w: 0, v: 5 });
-  assert.deepEqual(uniqPlan(false, 0), { w: 1, v: 2 });
-  assert.deepEqual(uniqPlan(false, 1), { w: 2, v: 2 });
-  assert.deepEqual(uniqPlan(false, 9), { w: 5, v: 2 });
+  assert.deepEqual(uniqPlan('course', 0), { w: 0, v: 5, p: 1 });
+  assert.deepEqual(uniqPlan('grant', 0), { w: 0, v: 5, d: 5, p: 1 });
+  assert.deepEqual(uniqPlan('free', 0), { w: 1, v: 2 });
+  assert.deepEqual(uniqPlan('free', 1), { w: 2, v: 2 });
+  assert.deepEqual(uniqPlan('free', 9), { w: 5, v: 2 });
   assert.equal(uniqPaid(555, { uroven: 0 }), false);
   assert.equal(uniqPaid(555, { potok: 0 }), false);
   assert.equal(uniqPaid(6013902004, {}), true);

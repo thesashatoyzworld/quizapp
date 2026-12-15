@@ -31,7 +31,7 @@ async function vpsEvent(uid: number, ev: string) {
   try {
     await fetch(`${process.env.UNIQ_URL || 'https://uniq.thesashatoyz.com'}/api/ev`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${signUniqToken({ uid, plan: uniqPlan(false, 0) }, secret)}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${signUniqToken({ uid, plan: uniqPlan('free', 0) }, secret)}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ ev }),
       signal: AbortSignal.timeout(1500),
     });
@@ -108,7 +108,7 @@ export async function GET(request: NextRequest) {
   if (free) {
     try { ref = await refStats(id); } catch (err) { console.error('[uniq] referral stats failed:', err); }
   }
-  const plan = uniqPlan(!free, ref?.credited || 0);
+  const plan = uniqPlan(free ? 'free' : 'course', ref?.credited || 0);
   // A/B offer on the final screen (free plan only): «Новый уровень» / «Поток Спроса» / «Личный бренд на 360».
   // Tier 1 students see 360 (the step up); «Поток» buyers split course / 360; the rest split three ways by uid.
   let offer: Offer | null = null;
