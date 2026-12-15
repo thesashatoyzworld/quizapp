@@ -1,35 +1,42 @@
 // Server-only. Logic behind the Уникализатор tools of the Studio MCP (uniq_*), for Danya and Sasha.
-// Reads and writes only uniq rows of events and sends bot messages to people who wrote to the
-// uniq feedback or bought «Безлимит». No other student data leaves here.
+// Reads uniq rows of events and sends bot messages to people who wrote to the uniq feedback or bought
+// «Безлимит». Who paid, paid limits and the pay link live on the uniq server (admin API, uniqVps).
+// No other student data leaves here.
 import { prisma } from '@/lib/prisma';
 import { sendBotMessage } from '@/lib/telegram';
 import { StudioError } from '@/lib/studio/store';
 import { signUniqAdminToken } from './token';
-import { activeGrant, allGrantEvents, hadGrant, summarize, writeGrant, writeRevoke } from './grants';
-import { paidLimits, savePaidLimits } from './paid-plan';
 import { freePlan, saveFreePlan } from './free-plan';
 import { freeWeekMax, type FreePlan } from './access';
 import { UNIQ_OWNER_TG } from './owner';
 import {
-  CONTACT_DAYS, REPLY_PREFIX, ddmm, formatStats, grantBlocked, parseUserRef, replyBlocked, revenue, type VpsStats,
+  CONTACT_DAYS, REPLY_PREFIX, ddmm, formatStats, grantBlocked, parseUserRef, replyBlocked, type VpsStats,
 } from './admin-rules';
 
 const UNIQ_URL = () => process.env.UNIQ_URL || 'https://uniq.thesashatoyz.com';
-const OPEN_BUTTON = { inline_keyboard: [[{ text: 'Открыть уникализатор', web_app: { url: 'https://world.thesashatoyz.com/uniq' } }]] };
 
-export async function uniqStats(days: number): Promise<{ text: string; raw: VpsStats }> {
+/** Admin API of the uniq server (token {uid:'mcp', adm:1} signed with UNIQ_SECRET). GET without body, POST with. */
+async function uniqVps<T>(path: string, body?: unknown): Promise<T> {
   const secret = process.env.UNIQ_SECRET || '';
   if (!secret) throw new StudioError('UNIQ_SECRET не настроен');
   let res: Response;
   try {
-    res = await fetch(`${UNIQ_URL()}/api/admin/stats?days=${days}`, {
-      headers: { Authorization: `Bearer ${signUniqAdminToken(secret)}` }, cache: 'no-store', signal: AbortSignal.timeout(15_000),
+    res = await fetch(`${UNIQ_URL()}${path}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { Authorization: `Bearer ${signUniqAdminToken(secret)}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      cache: 'no-store', signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new StudioError('сервер уникализатора не ответил');
   }
-  if (!res.ok) throw new StudioError(`сервер уникализатора ответил ${res.status}`);
-  const raw = (await res.json().catch(() => ({}))) as VpsStats;
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new StudioError(data.error ? `сервер уникализатора: ${data.error}` : `сервер уникализатора ответил ${res.status}`);
+  return data;
+}
+
+export async function uniqStats(days: number): Promise<{ text: string; raw: VpsStats }> {
+  const raw = await uniqVps<VpsStats>(`/api/admin/stats?days=${days}`);
   return { text: formatStats(raw), raw };
 }
 
@@ -63,6 +70,14 @@ async function resolveUser(raw: string): Promise<{ id: number; label: string }> 
 const label = (id: number, u: { firstName: string | null; username: string | null } | null) =>
   [u?.firstName, u?.username ? `@${u.username}` : ''].filter(Boolean).join(' ') + ` (id ${id})`;
 
+/** Ever bought «Безлимит» (uniq server paid list). Server down → false: reply only to feedback writers. */
+async function paidEver(uid: number): Promise<boolean> {
+  try {
+    const rep = await uniqVps<PaidReport>('/api/admin/paid');
+    return (rep.list || []).some((r) => r.uid === String(uid) && r.payments > 0);
+  } catch { return false; }
+}
+
 export async function uniqReply(actor: string, uidRaw: string, text: string) {
   const ref = parseUserRef(uidRaw);
   if (!ref || !('id' in ref)) throw new StudioError('uid: Telegram id цифрами (из uniq_feedback)');
@@ -76,7 +91,7 @@ export async function uniqReply(actor: string, uidRaw: string, text: string) {
     prisma.$queryRaw<{ n: number }[]>`
       SELECT count(*)::int AS n FROM events
        WHERE telegram_id = ${tg} AND type = 'uniq_reply' AND created_at > (now() AT TIME ZONE 'UTC') - interval '1 day'`,
-    hadGrant(uid),
+    paidEver(uid),
   ]);
   const why = replyBlocked({ contact: (contact[0]?.n ?? 0) > 0, grant, repliesToday: repliesToday[0]?.n ?? 0, text });
   if (why) throw new StudioError(why);
@@ -88,54 +103,62 @@ export async function uniqReply(actor: string, uidRaw: string, text: string) {
   return { ok: true, uid, sent: true };
 }
 
-export async function uniqGrant(actor: string, user: string, days: number, rub: number, note?: string) {
+/** Who paid, from the uniq server (GET /api/admin/paid). See uniq repo pay.js. */
+type PaidHistory = { at: number; days: number; rub: number; source: string; by?: string; note?: string };
+type PaidRow = { uid: string; untilMs: number; active: boolean; totalRub: number; payments: number; last: PaidHistory | null };
+type PaidReport = {
+  active: number; list: PaidRow[];
+  sums: { allRub: number; month: string; monthRub: number; monthPays: number; split: { all: { danya: number; sasha: number }; month: { danya: number; sasha: number } } };
+};
+type PaidSettings = { d: number; v: number; p: number; priceRub: number; days: number; payUrl: string };
+export type UniqPlanPatch = Partial<PaidSettings> & { paySecret?: string };
+
+export async function uniqGrant(actor: string, user: string, days?: number, rub?: number, note?: string) {
   const why = grantBlocked(days, rub);
   if (why) throw new StudioError(why);
   const who = await resolveUser(user);
-  const g = await writeGrant(who.id, days, rub, actor, note?.trim() || null);
-  const lim = await paidLimits();
-  const r = await sendBotMessage(
-    who.id,
-    `Безлимит в Уникализаторе включён до ${ddmm(g.untilMs)}.\n\nДо ${lim.d} роликов в день по ${lim.v} версий, без очереди.`,
-    OPEN_BUTTON,
-    null,
-  );
-  return { ok: true, user: who.label, until: ddmm(g.untilMs, true), rub, notified: r.ok, ...(r.blocked ? { warning: 'человек не запускал бота или заблокировал его: уведомление не дошло, напиши ему сам' } : {}) };
+  // The uniq server extends paid.json and tells the person in the bot itself.
+  const g = await uniqVps<{ untilMs: number; days: number; rub: number }>('/api/admin/grant', {
+    uid: String(who.id), ...(days !== undefined ? { days } : {}), ...(rub !== undefined ? { rub } : {}), by: actor, ...(note?.trim() ? { note: note.trim() } : {}),
+  });
+  return { ok: true, user: who.label, until: ddmm(g.untilMs, true), days: g.days, rub: g.rub, notified: 'человеку ушло сообщение в бот (если он запускал бота)' };
 }
 
 export async function uniqRevoke(actor: string, user: string, note?: string) {
   const who = await resolveUser(user);
-  const was = await activeGrant(who.id);
-  await writeRevoke(who.id, actor, note?.trim() || null);
-  return { ok: true, user: who.label, wasActive: !!was, ...(was ? { wasUntil: ddmm(was.untilMs, true) } : {}) };
+  const r = await uniqVps<{ untilMs: number }>('/api/admin/revoke', { uid: String(who.id), by: actor, ...(note?.trim() ? { note: note.trim() } : {}) });
+  return { ok: true, user: who.label, offFrom: ddmm(r.untilMs, true) };
 }
 
 export async function uniqPaidList() {
   const now = Date.now();
-  const events = await allGrantEvents();
-  const rows = summarize(events, now).filter((r) => r.active || r.untilMs > now - 60 * 864e5);
-  const ids = rows.map((r) => BigInt(r.uid));
+  const rep = await uniqVps<PaidReport>('/api/admin/paid');
+  // Active and ended in the last 60 days; the sums cover everyone.
+  const rows = (rep.list || []).filter((r) => r.active || r.untilMs > now - 60 * 864e5);
+  const ids = rows.filter((r) => /^\d{1,19}$/.test(r.uid)).map((r) => BigInt(r.uid));
   const users = ids.length ? await prisma.user.findMany({ where: { telegramId: { in: ids } }, select: { telegramId: true, firstName: true, username: true } }) : [];
-  const byId = new Map(users.map((u) => [Number(u.telegramId), u]));
-  const grants = events.filter((e) => e.type === 'uniq_grant').map((e) => ({ at: e.at, rub: Number((e.meta as { rub?: number }).rub) || 0 }));
-  const month = new Date(now).toISOString().slice(0, 7);
+  const byId = new Map(users.map((u) => [String(u.telegramId), u]));
   return {
     people: rows.map((r) => ({
-      user: label(r.uid, byId.get(r.uid) ?? null), status: r.active ? 'активен' : r.revoked ? 'отключён' : 'истёк',
-      until: ddmm(r.untilMs, true), rubTotal: r.rubTotal, payments: r.grants, lastPayment: r.lastAt.slice(0, 10), by: r.by, note: r.note,
+      user: label(Number(r.uid), byId.get(r.uid) ?? null), status: r.active ? 'активен' : r.last?.source === 'revoke' ? 'отключён' : 'истёк',
+      until: ddmm(r.untilMs, true), rubTotal: r.totalRub, payments: r.payments,
+      lastPayment: r.last ? new Date(r.last.at).toISOString().slice(0, 10) : null, source: r.last?.source ?? null, by: r.last?.by ?? null, note: r.last?.note ?? null,
     })),
-    active: rows.filter((r) => r.active).length,
-    revenue: revenue(grants, month),
+    active: rep.active,
+    revenue: { total: rep.sums.allRub, totalSplit: rep.sums.split.all, month: rep.sums.month, thisMonth: rep.sums.monthRub, paymentsThisMonth: rep.sums.monthPays, monthSplit: rep.sums.split.month },
     split: 'danya = доля Дани, sasha = доля Саши (50/50)',
   };
 }
 
-export async function uniqSetPlan(actor: string, d?: number, v?: number) {
-  if (d === undefined && v === undefined) return { plan: await paidLimits(), changed: false };
-  const plan = await savePaidLimits({ ...(d !== undefined ? { d } : {}), ...(v !== undefined ? { v } : {}) }, actor);
-  return { plan, changed: true, note: 'новые лимиты применяются к токенам, выданным после изменения (до 60 с кэша + до 2 ч жизни старого токена)' };
+export async function uniqSetPlan(actor: string, patch: UniqPlanPatch) {
+  const { paySecret, ...rest } = patch;
+  const paid = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+  if (!Object.keys(paid).length && paySecret === undefined) {
+    return { ...(await uniqVps<{ paid: PaidSettings; webhook: unknown }>('/api/admin/settings')), changed: false };
+  }
+  const r = await uniqVps<{ paid: PaidSettings; webhook: { on: boolean } }>('/api/admin/settings', { paid, ...(paySecret !== undefined ? { paySecret } : {}) });
+  return { plan: r.paid, webhook: r.webhook, changed: true, by: actor, note: 'сразу: лимиты платного считает сервер уникализатора, перевыдавать токены не нужно' };
 }
-
 
 export async function uniqSetFreePlan(actor: string, patch: Partial<FreePlan>) {
   const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<FreePlan>;
@@ -148,14 +171,25 @@ export async function uniqSetFreePlan(actor: string, patch: Partial<FreePlan>) {
 }
 
 export async function uniqGetSettings() {
-  const [paid, free] = await Promise.all([paidLimits(), freePlan()]);
+  const free = await freePlan();
   const seller = (process.env.UNIQ_SELLER_TG || 'belyjsneg').replace(/^@/, '');
+  let paid: unknown;
+  try {
+    const s = await uniqVps<{ paid: PaidSettings; webhook: { on: boolean; from: string | null } }>('/api/admin/settings');
+    paid = {
+      perDay: s.paid.d || 'без лимита', versions: s.paid.v, priority: !!s.paid.p, priceRub: s.paid.priceRub, days: s.paid.days,
+      payUrl: s.paid.payUrl || `нет: кнопка ведёт в чат ${seller ? `@${seller}` : '(кнопка скрыта)'}`,
+      webhook: s.webhook.on ? `включён (секрет из ${s.webhook.from === 'env' ? '/etc/uniq.env' : 'uniq_set_plan'})` : 'выключен: задай paySecret в uniq_set_plan',
+    };
+  } catch (e) {
+    paid = `не получилось спросить сервер уникализатора: ${e instanceof Error ? e.message : e}`;
+  }
   return {
-    paid: { perDay: paid.d, versions: paid.v, priority: true, seller: seller ? `@${seller}` : 'кнопка скрыта', price: 'цена и текст кнопки на странице (репо uniq, web/src/App.tsx PaidCard)' },
+    paid,
     free: { ...free, maxPerWeek: freeWeekMax(free) },
     course: 'Новый уровень т2/т3, бронь 360, админы: без лимита, 5 версий, без очереди',
     offers: 'какой оффер показывать бесплатным, выбирает страница: репо uniq, web/src/offers.ts',
     notices: `отзывы со страницы и алерты «сервер не отвечает» идут в Телеграм id ${UNIQ_OWNER_TG}`,
-    change: 'uniq_set_plan (платный), uniq_set_free_plan (бесплатный)',
+    change: 'uniq_set_plan (платный: лимиты, цена, ссылка оплаты, секрет вебхука), uniq_set_free_plan (бесплатный)',
   };
 }

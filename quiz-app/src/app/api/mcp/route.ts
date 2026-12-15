@@ -19,7 +19,7 @@ import { guideMarkdown } from '@/lib/studio/guide';
 import { guideToMarkdown } from '@/lib/studio/carousel-guide';
 import { uniqFeedback, uniqGetSettings, uniqGrant, uniqPaidList, uniqReply, uniqRevoke, uniqSetFreePlan, uniqSetPlan, uniqStats } from '@/lib/uniq/admin';
 import { canUseUniqTools } from '@/lib/uniq/admin-rules';
-import { FREE_LIMITS, PAID_D_MAX, PAID_V_MAX } from '@/lib/uniq/access';
+import { FREE_LIMITS } from '@/lib/uniq/access';
 import {
   STAGES, STAGE_LABEL, addDays, aggregateVariants, fmt, localDate, weekStart, type Actor, type Kind, type Stage,
 } from '@/lib/studio/view';
@@ -268,7 +268,7 @@ function buildServer(actor: Actor, screenUrl: ScreenUrl) {
   return server;
 }
 
-/** Уникализатор (Danya runs it and its paid «Безлимит»): stats, feedback, replies, grants. */
+/** Уникализатор (Danya runs it and its paid «Безлимит»): stats, feedback, replies; paid tools call the uniq server admin API. */
 function registerUniqTools(server: McpServer, actor: Actor) {
   if (!canUseUniqTools(actor)) return;
   const userRef = z.string().min(1).max(64);
@@ -289,9 +289,9 @@ function registerUniqTools(server: McpServer, actor: Actor) {
   }, safe(async ({ uid, text }: { uid: string; text: string }) => uniqReply(actor, uid, text)));
 
   server.registerTool('uniq_grant', {
-    description: 'Уникализатор: включить платный «Безлимит» после оплаты. user = Telegram id или @username (username находится, только если человек писал боту), days 1-366, rub = сколько заплатил (для учёта выручки 50/50), note = комментарий. Если безлимит уже идёт, дни добавляются к его концу. Человеку придёт сообщение в бот с кнопкой.',
-    inputSchema: { user: userRef, days: z.number().int().min(1).max(366), rub: z.number().int().min(0).max(100000), note: z.string().max(500).optional() },
-  }, safe(async ({ user, days, rub, note }: { user: string; days: number; rub: number; note?: string }) => uniqGrant(actor, user, days, rub, note)));
+    description: 'Уникализатор: включить платный «Безлимит» вручную (оплата мимо вебхука, подарок, компенсация). user = Telegram id или @username (username находится, только если человек писал боту), days 1-366 (по умолчанию days из uniq_set_plan), rub = сколько заплатил (для выручки 50/50, по умолчанию 0), note = комментарий. Если безлимит уже идёт, дни добавляются к его концу. Человеку придёт сообщение в бот с кнопкой. Хранится на сервере уникализатора (paid.json).',
+    inputSchema: { user: userRef, days: z.number().int().min(1).max(366).optional(), rub: z.number().int().min(0).max(100000).optional(), note: z.string().max(500).optional() },
+  }, safe(async ({ user, days, rub, note }: { user: string; days?: number; rub?: number; note?: string }) => uniqGrant(actor, user, days, rub, note)));
 
   server.registerTool('uniq_revoke', {
     description: 'Уникализатор: выключить «Безлимит» человеку (возврат, ошибка). user = Telegram id или @username. Человеку ничего не пишется.',
@@ -299,14 +299,22 @@ function registerUniqTools(server: McpServer, actor: Actor) {
   }, safe(async ({ user, note }: { user: string; note?: string }) => uniqRevoke(actor, user, note)));
 
   server.registerTool('uniq_paid_list', {
-    description: 'Уникализатор: кто на «Безлимите» (активные и истёкшие за 60 дней) и выручка: всего, за этот месяц, деление 50/50 Даня/Саша.',
+    description: 'Уникализатор: кто на «Безлимите» (активные и истёкшие за 60 дней; оплаты через вебхук и выданные вручную) и выручка: всего, за этот месяц по Москве, деление 50/50 Даня/Саша.',
     inputSchema: {},
   }, safe(async () => uniqPaidList()));
 
   server.registerTool('uniq_set_plan', {
-    description: `Уникализатор: лимиты «Безлимита». d = роликов в сутки (1-${PAID_D_MAX}), v = версий на ролик (1-${PAID_V_MAX}). Без параметров покажет текущие. Курс и бесплатный тариф не меняются.`,
-    inputSchema: { d: z.number().int().min(1).max(PAID_D_MAX).optional(), v: z.number().int().min(1).max(PAID_V_MAX).optional() },
-  }, safe(async ({ d, v }: { d?: number; v?: number }) => uniqSetPlan(actor, d, v)));
+    description: 'Уникализатор: платный «Безлимит», настройки на сервере уникализатора, действуют сразу. d = роликов в сутки (0-100, 0 = без лимита), v = версий на ролик (1-5), p = 1 без очереди / 0 общая очередь, priceRub = цена на кнопке, days = дней за одну оплату, payUrl = ссылка на оплату (https://...; {uid} в ссылке заменится на Telegram id человека, иначе допишется ?uid=...; пустая строка = кнопка ведёт в чат продавца), paySecret = секрет вебхука оплаты POST /api/pay/webhook (от 16 символов; пустая строка выключает вебхук). Передавай только то, что меняешь; без параметров покажет текущие. Курс и бесплатный тариф не меняются.',
+    inputSchema: {
+      d: z.number().int().min(0).max(100).optional(),
+      v: z.number().int().min(1).max(5).optional(),
+      p: z.union([z.literal(0), z.literal(1)]).optional(),
+      priceRub: z.number().int().min(0).max(100000).optional(),
+      days: z.number().int().min(1).max(366).optional(),
+      payUrl: z.union([z.literal(''), z.string().url().startsWith('https://').max(500)]).optional(),
+      paySecret: z.union([z.literal(''), z.string().regex(/^\S{16,200}$/, 'от 16 символов без пробелов')]).optional(),
+    },
+  }, safe(async (p: { d?: number; v?: number; p?: 0 | 1; priceRub?: number; days?: number; payUrl?: string; paySecret?: string }) => uniqSetPlan(actor, p)));
 
   const L = FREE_LIMITS;
   server.registerTool('uniq_set_free_plan', {
@@ -321,7 +329,7 @@ function registerUniqTools(server: McpServer, actor: Actor) {
   }, safe(async (p: { perWeek?: number; versions?: number; friendBonus?: number; friendCap?: number; requireChannel?: boolean }) => uniqSetFreePlan(actor, p)));
 
   server.registerTool('uniq_get_settings', {
-    description: 'Уникализатор: текущие настройки: лимиты «Безлимита», бесплатный тариф, кто продаёт, куда идут отзывы и алерты, где на странице выбираются офферы.',
+    description: 'Уникализатор: текущие настройки: «Безлимит» (лимиты, цена, ссылка оплаты, вебхук), бесплатный тариф, куда идут отзывы и алерты, где на странице выбираются офферы.',
     inputSchema: {},
   }, safe(async () => uniqGetSettings()));
 }

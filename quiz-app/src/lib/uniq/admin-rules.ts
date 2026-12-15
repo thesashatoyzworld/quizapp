@@ -1,5 +1,5 @@
 // Pure rules for the Уникализатор admin tools in the Studio MCP (no DB, unit-tested).
-// Danya runs the paid «Безлимит» himself; Sasha has the same tools.
+// Danya runs the paid «Безлимит» himself; Sasha has the same tools. Who paid lives on the uniq server.
 
 export const UNIQ_TOOL_ACTORS = ['sasha', 'danya'] as const;
 export const canUseUniqTools = (actor: string | null | undefined): boolean =>
@@ -34,16 +34,11 @@ export const GRANT_DAYS_MIN = 1;
 export const GRANT_DAYS_MAX = 366;
 export const GRANT_RUB_MAX = 100_000;
 
-export function grantBlocked(days: number, rub: number): string | null {
-  if (!Number.isInteger(days) || days < GRANT_DAYS_MIN || days > GRANT_DAYS_MAX) return `days: целое от ${GRANT_DAYS_MIN} до ${GRANT_DAYS_MAX}`;
-  if (!Number.isInteger(rub) || rub < 0 || rub > GRANT_RUB_MAX) return `rub: целое от 0 до ${GRANT_RUB_MAX}`;
+/** days/rub absent = the uniq server's defaults (settings.paid.days, 0 ₽). */
+export function grantBlocked(days: number | undefined, rub: number | undefined): string | null {
+  if (days !== undefined && (!Number.isInteger(days) || days < GRANT_DAYS_MIN || days > GRANT_DAYS_MAX)) return `days: целое от ${GRANT_DAYS_MIN} до ${GRANT_DAYS_MAX}`;
+  if (rub !== undefined && (!Number.isInteger(rub) || rub < 0 || rub > GRANT_RUB_MAX)) return `rub: целое от 0 до ${GRANT_RUB_MAX}`;
   return null;
-}
-
-/** 50/50 between Danya and Sasha; an odd ruble goes to Danya. */
-export function splitRevenue(rub: number): { danya: number; sasha: number } {
-  const sasha = Math.floor(rub / 2);
-  return { danya: rub - sasha, sasha };
 }
 
 /** DD.MM by Moscow time (UTC+3, no DST) for a JS ms timestamp. Never for DB created_at. */
@@ -51,13 +46,6 @@ export function ddmm(ms: number, withYear = false): string {
   const d = new Date(ms + 3 * 3600e3);
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}${withYear ? `.${d.getUTCFullYear()}` : ''}`;
-}
-
-/** Revenue sums from grant rows (at = created_at::text). month = "YYYY-MM". */
-export function revenue(grants: { at: string; rub: number }[], month: string) {
-  const total = grants.reduce((s, g) => s + (Number(g.rub) || 0), 0);
-  const thisMonth = grants.filter((g) => g.at.startsWith(month)).reduce((s, g) => s + (Number(g.rub) || 0), 0);
-  return { total, totalSplit: splitRevenue(total), month, thisMonth, monthSplit: splitRevenue(thisMonth) };
 }
 
 type Num = number | undefined | null;

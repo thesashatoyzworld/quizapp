@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canUseUniqTools, ddmm, formatStats, grantBlocked, parseUserRef, replyBlocked, revenue, splitRevenue, REPLY_MAX_PER_DAY } from './admin-rules';
+import { canUseUniqTools, ddmm, formatStats, grantBlocked, parseUserRef, replyBlocked, REPLY_MAX_PER_DAY } from './admin-rules';
 
 test('only Studio actors use uniq tools', () => {
   assert.equal(canUseUniqTools('danya'), true);
@@ -32,20 +32,12 @@ test('reply rules: contact or grant, 5 a day, text bounds', () => {
 test('grant bounds', () => {
   assert.equal(grantBlocked(30, 490), null);
   assert.equal(grantBlocked(1, 0), null);
+  assert.equal(grantBlocked(undefined, undefined), null);
   assert.ok(grantBlocked(0, 490));
   assert.ok(grantBlocked(367, 490));
   assert.ok(grantBlocked(1.5, 490));
   assert.ok(grantBlocked(30, -1));
   assert.ok(grantBlocked(30, 100_001));
-});
-
-test('revenue split 50/50', () => {
-  assert.deepEqual(splitRevenue(490), { danya: 245, sasha: 245 });
-  assert.deepEqual(splitRevenue(491), { danya: 246, sasha: 245 });
-  const r = revenue([{ at: '2026-12-01 10:00:00', rub: 490 }, { at: '2026-11-30 23:00:00', rub: 490 }], '2026-12');
-  assert.equal(r.total, 980);
-  assert.equal(r.thisMonth, 490);
-  assert.deepEqual(r.monthSplit, { danya: 245, sasha: 245 });
 });
 
 test('dates and stats text', () => {
