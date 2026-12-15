@@ -4,17 +4,17 @@ import { sendBotMessage } from '@/lib/telegram';
 import { prisma } from '@/lib/prisma';
 import { verifyUniqToken } from '@/lib/uniq/token';
 import { uniqPreflight, withUniqCors } from '@/lib/uniq/cors';
+import { UNIQ_OWNER_TG } from '@/lib/uniq/owner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-// Уникализатор: пожелания и баги со страницы /uniq уходят Саше в бота
-// и пишутся в events (type uniq_feedback), чтобы их можно было найти потом.
+// Уникализатор: пожелания и баги со страницы /uniq уходят Дане (UNIQ_OWNER_TG) в бота
+// и пишутся в events (type uniq_feedback): их видно через MCP uniq_feedback (Даня и Саша).
 //   POST /api/cabinet/uniq/feedback { text } → { ok } | 401 / 400 / 502
 // Identity is signed only: x-tg-init-data, kb_session cookie, or Authorization: Bearer <uniq token>
 // (the standalone page on uniq.thesashatoyz.com, cross-origin, hence CORS).
 
-const SASHA = 788334680;
 const MAX = 2000;
 
 function who(initData: string | null, id: number): string {
@@ -67,10 +67,11 @@ async function post(request: NextRequest): Promise<NextResponse> {
     data: { type: 'uniq_feedback', source: 'uniq', telegramId: BigInt(id), metadata: { text, from } },
   }).catch((e) => console.error('[uniq/feedback] save failed', id, e));
   const msg = `💬 Уникализатор, обратная связь\nОт: ${from}\n\n${text}`;
-  const r = await sendBotMessage(SASHA, msg, undefined, null);
+  const r = await sendBotMessage(UNIQ_OWNER_TG, msg, undefined, null);
   if (!r.ok) {
+    // Saved in events anyway: the owner sees it in uniq_feedback even when the bot message did not go.
     console.error('[uniq/feedback] send failed', id);
-    return NextResponse.json({ error: 'Не получилось отправить. Попробуй ещё раз или напиши Саше в личку.' }, { status: 502 });
+    return NextResponse.json({ error: 'Не получилось отправить. Попробуй ещё раз чуть позже.' }, { status: 502 });
   }
   return NextResponse.json({ ok: true });
 }

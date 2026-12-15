@@ -1,15 +1,15 @@
 // Каждые 10 минут: жив ли сервер уникализатора (uniq.thesashatoyz.com на VPS).
 // 25.11 VPS пролежал ~час, узнали из отзывов людей. Проверка снаружи, с Vercel:
-// если сервер лежит, его собственные алерты не дойдут. Пишет Саше только при смене
+// если сервер лежит, его собственные алерты не дойдут. Пишет Дане (UNIQ_OWNER_TG) только при смене
 // состояния (упал / поднялся), состояние в events type uniq_alive.
 import { NextRequest, NextResponse } from 'next/server';
 import { sendBotMessage } from '@/lib/telegram';
 import { prisma } from '@/lib/prisma';
+import { UNIQ_OWNER_TG } from '@/lib/uniq/owner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const SASHA = 788334680;
 const URL_ME = 'https://uniq.thesashatoyz.com/api/me';
 
 async function ping(): Promise<string | null> {
@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
   const since = lastAt ? Math.round((Date.now() - lastAt) / 60000) : null;
   const text = up
     ? `✅ Уникализатор снова отвечает${since !== null ? ` (лежал ~${since} мин)` : ''}.`
-    : `🔴 Уникализатор не отвечает: ${err}.\nПроверь сервер toyz-cloud-nl в Timeweb (или скажи Claude «подними уникализатор»).`;
-  await sendBotMessage(SASHA, text, undefined, null);
+    : `🔴 Уникализатор не отвечает: ${err}.\nЛоги: ssh uniq-deploy@72.56.16.252, потом sudo -n /usr/local/bin/uniq-journal -n 200. Перезапуск: sudo -n /usr/bin/systemctl restart uniq-server. Если сервер не пускает по ssh, он лежит целиком: напиши Саше.`;
+  await sendBotMessage(UNIQ_OWNER_TG, text, undefined, null);
   return NextResponse.json({ up, changed: true, err });
 }
