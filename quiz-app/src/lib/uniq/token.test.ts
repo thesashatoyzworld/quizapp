@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { signUniqToken, verifyUniqToken, UNIQ_TOKEN_TTL_S } from './token';
+import { signUniqAdminToken, signUniqToken, verifyUniqToken, UNIQ_TOKEN_TTL_S } from './token';
 import { uniqPaid, uniqPlan, uniqTabVisible } from './access';
 
 const SECRET = 'test-secret';
@@ -59,14 +59,22 @@ test('paid: uroven tier ≥ 1 or admin', () => {
   assert.equal(uniqPaid(555, { uroven: 1 }), false);
   assert.equal(uniqPaid(555, { uroven: 2 }), true);
   assert.equal(uniqPaid(555, { uroven: 3 }), true);
-  assert.deepEqual(uniqPlan(true, 0), { w: 0, v: 5 });
-  assert.deepEqual(uniqPlan(false, 0), { w: 1, v: 2 });
-  assert.deepEqual(uniqPlan(false, 1), { w: 2, v: 2 });
-  assert.deepEqual(uniqPlan(false, 9), { w: 5, v: 2 });
+  assert.deepEqual(uniqPlan('course', 0), { w: 0, v: 5, p: 1 });
+  assert.deepEqual(uniqPlan('free', 0), { w: 1, v: 2 });
+  assert.deepEqual(uniqPlan('free', 1), { w: 2, v: 2 });
+  assert.deepEqual(uniqPlan('free', 9), { w: 5, v: 2 });
   assert.equal(uniqPaid(555, { uroven: 0 }), false);
   assert.equal(uniqPaid(555, { potok: 0 }), false);
   assert.equal(uniqPaid(6013902004, {}), true);
   const planned = verifyUniqToken(signUniqToken({ uid: 1, plan: { w: 2, v: 2 } }, 's'), 's');
   assert.deepEqual(planned?.plan, { w: 2, v: 2 });
   assert.equal(verifyUniqToken(signUniqToken({ uid: 1 }, 's'), 's')?.plan, undefined);
+});
+
+test('admin token for the uniq server admin API', () => {
+  const t = signUniqAdminToken('s', 1000);
+  const d = verifyUniqToken(t, 's', 1001);
+  assert.equal(d?.uid, 'mcp');
+  assert.equal(d?.adm, 1);
+  assert.equal(verifyUniqToken(t, 's', 1000 + 301), null);
 });
