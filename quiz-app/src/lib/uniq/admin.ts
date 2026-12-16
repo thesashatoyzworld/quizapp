@@ -49,7 +49,7 @@ export async function uniqFeedback(days: number, limit: number) {
       FROM events
      WHERE created_at > (now() AT TIME ZONE 'UTC') - make_interval(days => ${days}::int)
        AND (type = 'uniq_feedback'
-            OR (type = 'bot_inbox' AND metadata->>'text' ILIKE '%уник%'))
+            OR (type = 'bot_inbox' AND (metadata->>'text' ILIKE '%уник%' OR metadata->>'uniq' = 'true')))
      ORDER BY created_at DESC
      LIMIT ${limit}`;
   return rows.map((r) => ({ date: r.at.slice(0, 16), from: r.from || (r.uid ? `id ${r.uid}` : '?'), uid: r.uid, where: r.kind === 'uniq_feedback' ? 'уникализатор' : 'бот', text: r.text || '' }));
@@ -87,7 +87,7 @@ export async function uniqReply(actor: string, uidRaw: string, text: string) {
     prisma.$queryRaw<{ n: number }[]>`
       SELECT count(*)::int AS n FROM events
        WHERE telegram_id = ${tg} AND created_at > (now() AT TIME ZONE 'UTC') - make_interval(days => ${CONTACT_DAYS}::int)
-         AND (type = 'uniq_feedback' OR (type = 'bot_inbox' AND metadata->>'text' ILIKE '%уник%'))`,
+         AND (type = 'uniq_feedback' OR (type = 'bot_inbox' AND (metadata->>'text' ILIKE '%уник%' OR metadata->>'uniq' = 'true')))`,
     prisma.$queryRaw<{ n: number }[]>`
       SELECT count(*)::int AS n FROM events
        WHERE telegram_id = ${tg} AND type = 'uniq_reply' AND created_at > (now() AT TIME ZONE 'UTC') - interval '1 day'`,
