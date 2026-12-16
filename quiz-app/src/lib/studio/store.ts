@@ -21,6 +21,7 @@ import {
   applyDonorOverrides, donorNotice, mapDonory, overridesForBank, pickThemes, themeView,
   type DonorExhibit, type DonorOverride, type DonorTaken, type DonorTheme, type PickOpts,
 } from './donory';
+import { checkDraft, type OurText } from './karusel-check';
 
 /** Admin session acts as Sasha; otherwise the studio_session cookie. */
 export async function currentActor(): Promise<Actor | null> {
@@ -717,4 +718,32 @@ export async function mergeTema(actor: Actor, id: string, into: string, note?: s
   }
   await donorEdit(actor, id, 'unmerge', null, why, donorNotice(actor, 'расклеил тему', src.name, why), { mergedInto: null });
   return { ok: true, id, into: null };
+}
+
+// ─── Проверка карусели (studio_our_texts, scripts/studio-our-texts-table.mjs) ───
+
+/** Our published carousels' texts: the corpus the repeat check compares against. */
+export async function listOurTexts(): Promise<OurText[]> {
+  return prisma.$queryRaw<OurText[]>`SELECT code, ts, cover, body FROM studio_our_texts WHERE ts IS NOT NULL ORDER BY ts`;
+}
+
+/** After publishing: the final text goes into the corpus. ts = given, else the card's publishedAt, else now. */
+export async function saveOurText(actor: Actor, data: { post: string; cover: string; body: string; ts?: string }) {
+  const code = shortcodeOf(String(data.post ?? '').trim());
+  if (!code) throw new StudioError('нужна ссылка на пост или его код');
+  const cover = String(data.cover ?? '').trim();
+  const body = String(data.body ?? '').trim();
+  if (!cover || !body) throw new StudioError('нужны и обложка, и текст слайдов');
+  let ts = data.ts ? new Date(data.ts) : null;
+  if (ts && Number.isNaN(ts.getTime())) throw new StudioError('дата не читается: нужна ISO, например 2026-12-21T10:00:00Z');
+  ts ??= (await prisma.studioItem.findUnique({ where: { shortcode: code }, select: { publishedAt: true } }))?.publishedAt ?? new Date();
+  await prisma.$executeRaw`
+    INSERT INTO studio_our_texts (code, ts, cover, body, source, actor) VALUES (${code}, ${ts}, ${cover}, ${body}, 'studio', ${actor})
+    ON CONFLICT (code) DO UPDATE SET ts = EXCLUDED.ts, cover = EXCLUDED.cover, body = EXCLUDED.body, source = EXCLUDED.source, actor = EXCLUDED.actor`;
+  return { ok: true, code, ts: ts.toISOString() };
+}
+
+export async function checkKarusel(cover: string, body: string) {
+  const corpus = await listOurTexts();
+  return { ...checkDraft({ cover, body }, corpus), corpus: corpus.length };
 }
