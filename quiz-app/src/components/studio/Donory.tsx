@@ -143,7 +143,7 @@ function Example({ e }: { e: DonorExhibit }) {
   return (
     <span className={s.donorEx}>
       {e.url ? <a href={e.url} target="_blank" rel="noreferrer">{e.hook || '(без текста)'}</a> : e.hook}
-      <span className={s.muted}> @{e.author}, {SOURCE_LABEL[e.source] ?? e.source} {xLabel(e.x)}</span>
+      <span className={s.muted}> @{e.author}, {SOURCE_LABEL[e.source] ?? e.source} {xLabel(e.x)}{e.strong ? ', сильный' : ''}</span>
     </span>
   );
 }
