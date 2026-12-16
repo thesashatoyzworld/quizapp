@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
   if (part === 'library') return NextResponse.json(await listLibrary(actor));
   if (part === 'guide') return NextResponse.json({ sections: await listGuide() });
   if (part === 'donory') {
-    const [pick, log] = await Promise.all([podborTemy({ limit: 200, withHidden: true, examples: 0 }), donorLog(60)]);
+    const [pick, log] = await Promise.all([podborTemy({ limit: 200, withHidden: true, examples: 0, all: true }), donorLog(60)]);
     return NextResponse.json({ ...pick, log });
   }
   if (part === 'donory-tema') return NextResponse.json(await getTema(request.nextUrl.searchParams.get('id') ?? '').catch(() => null));

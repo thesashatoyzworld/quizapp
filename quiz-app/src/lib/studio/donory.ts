@@ -19,6 +19,9 @@ export interface DonorExhibit {
   /** Our own carousel on the same hook: code and its multiple of our median. */
   ourCode: string | null;
   ourX: number | null;
+  /** Set by themeView: see donorStrength. */
+  strong?: boolean;
+  authorMedian?: number | null;
 }
 
 export interface DonorTheme {
@@ -84,6 +87,18 @@ export function mapExhibit(e: Raw): DonorExhibit {
     his: String(e.his ?? ''), move: String(e.move ?? ''), x: num(e.x), likes: num(e.likes ?? e.views), date: str(e.date),
     url: urlOf(e), ourCode: str(used.our_code), ourX: num(used.our_x),
   };
+}
+
+/**
+ * Strong donor (analysis 16.12: 43% of carousels from them broke out vs 7% from weak ones): an Instagram
+ * carousel or a long YouTube video at 30x+ its author's median; on Instagram the author's median
+ * (likes / x) is at least 50 likes, so micro accounts don't count. Reels and Shorts never are.
+ */
+export function donorStrength(e: Pick<DonorExhibit, 'source' | 'x' | 'likes'>): { strong: boolean; authorMedian: number | null } {
+  const authorMedian = e.likes !== null && e.x ? Math.round(e.likes / e.x) : null;
+  const strong = (e.source === 'instagram-carousel' || e.source === 'youtube-long') && (e.x ?? 0) >= 30
+    && (e.source !== 'instagram-carousel' || (e.likes !== null && e.x !== null && e.likes / e.x >= 50));
+  return { strong, authorMedian };
 }
 
 /** The bank's ranked rows (muzey_donorov.rank) and exhibits → rows. */
@@ -161,10 +176,11 @@ export interface ThemeView {
   examples: DonorExhibit[];
 }
 
-/** One theme as the table row and the MCP answer: best example first, then by multiple. */
+/** One theme as the table row and the MCP answer: strong donors first, then by multiple (best = strongest strong). */
 export function themeView(t: DonorTheme, byId: Map<string, DonorExhibit>, taken: DonorTaken[], examples = 3): ThemeView {
   const items = t.exhibitIds.map((i) => byId.get(i)).filter((e): e is DonorExhibit => !!e)
-    .sort((a, b) => (b.x ?? 0) - (a.x ?? 0));
+    .map((e) => ({ ...e, ...donorStrength(e) }))
+    .sort((a, b) => Number(b.strong) - Number(a.strong) || (b.x ?? 0) - (a.x ?? 0));
   const platforms: Record<string, number> = {};
   for (const e of items) platforms[e.source] = (platforms[e.source] ?? 0) + 1;
   return {
@@ -176,9 +192,9 @@ export function themeView(t: DonorTheme, byId: Map<string, DonorExhibit>, taken:
   };
 }
 
-export interface PickOpts { limit?: number; platform?: string; query?: string; withHidden?: boolean; examples?: number }
+export interface PickOpts { limit?: number; platform?: string; query?: string; withHidden?: boolean; examples?: number; all?: boolean }
 
-/** Themes by weight; platform = only themes that took off there; query = words in the name or hooks. */
+/** Themes by weight; only themes with a strong donor unless all; platform = only themes that took off there; query = words in the name or hooks. */
 export function pickThemes(themes: DonorTheme[], exhibits: DonorExhibit[], taken: DonorTaken[], opts: PickOpts = {}): ThemeView[] {
   const byId = new Map(exhibits.map((e) => [e.id, e]));
   const q = (opts.query ?? '').trim().toLowerCase();
@@ -186,6 +202,7 @@ export function pickThemes(themes: DonorTheme[], exhibits: DonorExhibit[], taken
   for (const t of themes) {
     if (t.hidden && !opts.withHidden) continue;
     const v = themeView(t, byId, taken, opts.examples ?? 3);
+    if (!opts.all && !v.best?.strong) continue;
     if (opts.platform && !v.platforms[opts.platform]) continue;
     if (q) {
       const all = t.exhibitIds.map((i) => byId.get(i)).filter(Boolean) as DonorExhibit[];

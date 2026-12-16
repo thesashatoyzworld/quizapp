@@ -11,7 +11,7 @@ import { actorForKey, keyFromRequest } from '@/lib/studio/keys';
 import {
   StudioError, addComment, attachPost, getItem, getLibraryEntry, getMuzeyPoint, libraryOpenToDanya, listItems, listLibrary, listRules, loadBoard,
   editMuzeyPointTitle, hideMuzeyPoint, listGuide, podborPoints, saveGuideSection, saveLibraryEntry, searchLibrary, useMuzeyPoint, updateItem,
-  donorLog, getTema, hideTema, mergeTema, podborTemy, renameTema, takeTema,
+  donorLog, getTema, hideTema, mergeTema, podborTemy, renameTema, takeTema, checkKarusel, saveOurText,
 } from '@/lib/studio/store';
 import { SOURCES, SOURCE_LABEL } from '@/lib/studio/donory';
 import { LIB_BASES, type LibBase } from '@/lib/studio/library';
@@ -52,7 +52,7 @@ const CAROUSEL_FLOW = [
 ].join('\n');
 
 /** Server-level instructions: clients inject them, so Danya's AI gets the flow without a local skill. */
-const INSTRUCTIONS = 'Студия Саши: контент Instagram. Когда просят карусель, поинт или заход: сначала вызови get_carousel_guide целиком и иди строго по нему; поинты бери через podbor_points; связку поинт + заход фиксируй use_point; готовый текст отдай Саше комментарием через add_comment. Что залетает у других авторов (темы с весом по повторяемости на каруселях, рилсах, YouTube и Shorts): podbor_temy, get_tema; тему, взятую в карусель, фиксируй use_tema. Код самого банка доноров живёт в GitHub thesashatoyzworld/bank-donorov (инструкция CLAUDE.md там). Как пользоваться Студией в целом: get_onboarding.';
+const INSTRUCTIONS = 'Студия Саши: контент Instagram. Когда просят карусель, поинт или заход: сначала вызови get_carousel_guide целиком и иди строго по нему; поинты бери через podbor_points; связку поинт + заход фиксируй use_point; готовый текст отдай Саше комментарием через add_comment. Что залетает у других авторов (темы с весом по повторяемости на каруселях, рилсах, YouTube и Shorts): podbor_temy, get_tema; тему, взятую в карусель, фиксируй use_tema. Черновик карусели перед показом Саше прогони через check_karusel (длина обложки, повтор наших каруселей за 90 дней); после публикации сохрани финальный текст через save_karusel_text. Код самого банка доноров живёт в GitHub thesashatoyzworld/bank-donorov (инструкция CLAUDE.md там). Как пользоваться Студией в целом: get_onboarding.';
 
 /** Screens come back as direct links: the key in the URL lets the client open them without a cookie. */
 type ScreenUrl = (id: string, download?: boolean) => string;
@@ -229,9 +229,9 @@ function buildServer(actor: Actor, screenUrl: ScreenUrl) {
   server.registerTool('podbor_temy', {
     description: 'Банк доноров: темы, которые залетели у РАЗНЫХ авторов (чужие карусели, рилсы, YouTube, Shorts), по весу. Вес = разных авторов + 2 за каждую площадку сверх первой + 3 за наш залёт на этой теме − 1 за наш провал. У темы: id, название, вес, авторов, platforms (сколько залётов на площадке: '
       + SOURCES.map((x) => `${x} = ${SOURCE_LABEL[x]}`).join(', ')
-      + '), ours («1 из 2» = брали 2 раза, залетело 1; «не брали»), max_x (во сколько раз лучший пример обогнал медиану своего автора), 3 лучших примера (hook = обложка или заголовок, his = как это звучит у Саши, url), taken = кто и в какую карусель уже брал. platform = только темы, залетевшие на этой площадке. query = слова в названии или заходах. Заход для карусели бери отсюда, а не из головы.',
-    inputSchema: { limit: z.number().int().min(1).max(100).optional(), platform: platform.optional(), query: z.string().optional() },
-  }, safe(async ({ limit, platform: p, query }: { limit?: number; platform?: string; query?: string }) => podborTemy({ limit: limit ?? 15, platform: p, query })));
+      + '), ours («1 из 2» = брали 2 раза, залетело 1; «не брали»), max_x (во сколько раз лучший пример обогнал медиану своего автора), 3 лучших примера (hook = обложка или заголовок, his = как это звучит у Саши, url, strong = сильный донор, authorMedian = медиана автора), taken = кто и в какую карусель уже брал. Сильный донор = чужая карусель или длинное YouTube-видео, обогнавшее медиану автора в 30+ раз, у автора в Instagram медиана от 50 лайков; рилсы и Shorts не доноры. По умолчанию отдаются только темы, где есть сильный донор, и best = самый сильный из них; карусели от слабых доноров почти не выходят к неподписчикам. vse=true = все темы, как раньше (только посмотреть). platform = только темы, залетевшие на этой площадке. query = слова в названии или заходах. Заход для карусели бери отсюда, а не из головы: обложку от сильного донора почти дословно.',
+    inputSchema: { limit: z.number().int().min(1).max(100).optional(), platform: platform.optional(), query: z.string().optional(), vse: z.boolean().optional() },
+  }, safe(async ({ limit, platform: p, query, vse }: { limit?: number; platform?: string; query?: string; vse?: boolean }) => podborTemy({ limit: limit ?? 15, platform: p, query, all: !!vse })));
 
   server.registerTool('get_tema', {
     description: 'Тема банка доноров целиком по id из podbor_temy: все примеры (автор, площадка, обложка или заголовок, во сколько раз обогнал медиану автора, ссылка), наш результат, кто брал.',
@@ -263,6 +263,24 @@ function buildServer(actor: Actor, screenUrl: ScreenUrl) {
     description: 'Журнал правок банка доноров в Студии: кто (Саша/Даня) что сделал с темами (взял, мимо, переименовал, склеил) и когда. Правки кода банка смотри в GitHub thesashatoyzworld/bank-donorov/commits.',
     inputSchema: { limit: z.number().int().min(1).max(200).optional() },
   }, safe(async ({ limit }: { limit?: number }) => ({ log: await donorLog(limit ?? 30) })));
+
+  server.registerTool('check_karusel', {
+    description: 'Проверка черновика перед показом Саше: длина обложки и не повторяет ли текст наши карусели за 90 дней. body = текст слайдов 2..N без последних двух слайдов с призывом. Обложка: до 5 слов хорошо, 6 на грани, 7+ длинно (из 43 каруселей с обложкой 6-8 слов к неподписчикам не вышла ни одна). Текст: сходство < 0.2 новое, 0.2-0.35 похоже, от 0.35 повтор (повторы выходили в 2-3 раза реже). При «длинно» или «повтор» перепиши до показа.',
+    inputSchema: { cover: z.string().min(1).max(500), body: z.string().min(1).max(20000) },
+  }, safe(async ({ cover, body }: { cover: string; body: string }) => {
+    const r = await checkKarusel(cover, body);
+    return {
+      обложка: { слов: r.coverWords, оценка: r.coverVerdict },
+      текст: { оценка: r.verdict, сходство: r.maxSim },
+      похожие_за_90_дней: r.top.map((x) => ({ код: x.code, ссылка: `https://www.instagram.com/p/${x.code}/`, дата: x.ts.slice(0, 10), обложка: x.cover, сходство: x.sim })),
+      карусель_в_базе: r.corpus,
+    };
+  }));
+
+  server.registerTool('save_karusel_text', {
+    description: 'После публикации сохрани финальный текст карусели, чтобы проверка повторов видела её. post = ссылка на пост или его код, cover = текст обложки, body = текст слайдов 2..N без последних двух слайдов с призывом. Повторный вызов с тем же постом перезапишет текст.',
+    inputSchema: { post: z.string().min(1).max(300), cover: z.string().min(1).max(500), body: z.string().min(1).max(20000) },
+  }, safe(async ({ post, cover, body }: { post: string; cover: string; body: string }) => saveOurText(actor, { post, cover, body })));
 
   registerUniqTools(server, actor);
   return server;
