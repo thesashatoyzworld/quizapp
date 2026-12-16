@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma';
 import { sendBotMessage, notifyAdmin } from '@/lib/telegram';
 import { visibleTo } from './map';
 import { tiersForTelegram } from './tier';
+import { UNIQ_OWNER_TG, UNIQ_PERSON_EVENTS } from '@/lib/uniq/owner';
 import { answerQuestion, usdOf, ZERO_USAGE, type KbUsage } from './answer';
 
 const WEBAPP = (process.env.NEXT_PUBLIC_WEBAPP_URL || 'https://world.thesashatoyz.com').replace(/\/$/, '');
@@ -106,11 +107,20 @@ export async function handleKbQuestion(params: {
     const today = await prisma.event.count({
       where: { type: 'bot_inbox', telegramId: BigInt(telegramId), createdAt: { gt: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
     }).catch(() => 0);
+    // A Уникализатор user (or a message about it) goes to Danya too: he runs it and answers via MCP uniq_reply.
+    const uniq = /уник/i.test(question) || (await prisma.event.count({
+      where: { telegramId: BigInt(telegramId), type: { in: UNIQ_PERSON_EVENTS } }, take: 1,
+    }).catch(() => 0)) > 0;
     await prisma.event.create({
-      data: { type: 'bot_inbox', telegramId: BigInt(telegramId), metadata: { text: question.slice(0, 2000), from: params.from || null } },
+      data: { type: 'bot_inbox', telegramId: BigInt(telegramId), metadata: { text: question.slice(0, 2000), from: params.from || null, uniq } },
     }).catch((e) => console.error('[kb] inbox log failed', e));
     if (today < 5) {
-      await notifyAdmin(`💬 Написал в бота (без курса)\nОт: ${params.from || 'id ' + telegramId} (id ${telegramId})\n\n${question}`, { parseMode: null, disableLinkPreview: true });
+      const who = `${params.from || 'id ' + telegramId} (id ${telegramId})`;
+      await notifyAdmin(`💬 Написал в бота (без курса)\nОт: ${who}\n\n${question}`, { parseMode: null, disableLinkPreview: true });
+      if (uniq) {
+        await sendBotMessage(UNIQ_OWNER_TG, `💬 Уникализатор: написали в бота\nОт: ${who}\n\n${question}\n\nОтветить: uniq_reply, uid ${telegramId}`, undefined, null)
+          .catch((e) => console.error('[kb] uniq owner notify failed', e));
+      }
     }
     await sendBotMessage(
       chatId,
