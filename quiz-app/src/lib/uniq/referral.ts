@@ -2,6 +2,8 @@
 // first video and follow the channel; each counted friend is +friendBonus videos a week, up to friendCap
 // friends (free plan settings, see free-plan.ts; REF_CAP is the launch default).
 import { prisma } from '@/lib/prisma';
+import { sendBotMessage } from '@/lib/telegram';
+import { freeWeekMax, type FreePlan } from './access';
 
 export const REF_CAP = 4;
 export const BOT_USERNAME = 'testtoyzbot';
@@ -34,4 +36,19 @@ export async function rememberReferral(friendId: number, referrerId: number): Pr
     skipDuplicates: true,
   });
   return created.count > 0;
+}
+
+const roliki = (k: number) => `${k} ${k % 10 === 1 && k % 100 !== 11 ? 'ролик' : [2, 3, 4].includes(k % 10) && ![12, 13, 14].includes(k % 100) ? 'ролика' : 'роликов'}`;
+
+/** Tell the referrer their friend counted. n = credited friends now, including this one. */
+export async function notifyReferrerCredited(referrerId: number, friendId: number, n: number, fp: FreePlan) {
+  const user = await prisma.user.findUnique({ where: { telegramId: BigInt(friendId) }, select: { firstName: true, username: true } }).catch(() => null);
+  const who = user?.firstName || (user?.username ? `@${user.username}` : 'Твой друг');
+  const week = fp.perWeek + fp.friendBonus * n;
+  return sendBotMessage(
+    referrerId,
+    `${who} сделал первый ролик в уникализаторе, друг засчитан.\n\nТеперь у тебя ${roliki(week)} в неделю, и один из них можно сделать прямо сейчас.${n >= fp.friendCap ? ' Это максимум для бесплатного.' : ` Каждый следующий друг даёт ещё +${roliki(fp.friendBonus)} в неделю, до ${freeWeekMax(fp)}.`}`,
+    { inline_keyboard: [[{ text: 'Открыть уникализатор', web_app: { url: 'https://world.thesashatoyz.com/uniq' } }]] },
+    null,
+  );
 }

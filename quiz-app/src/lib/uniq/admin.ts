@@ -9,6 +9,10 @@ import { signUniqAdminToken } from './token';
 import { freePlan, saveFreePlan } from './free-plan';
 import { freeWeekMax, type FreePlan } from './access';
 import { UNIQ_OWNER_TG } from './owner';
+import { notifyReferrerCredited, refStats } from './referral';
+import { isChannelMember } from './channel';
+import { uniqPaid } from './access';
+import { tiersForTelegram } from '@/lib/kb/tier';
 import {
   CONTACT_DAYS, REPLY_PREFIX, ddmm, formatStats, grantBlocked, parseUserRef, replyBlocked, type VpsStats,
 } from './admin-rules';
@@ -205,5 +209,115 @@ export async function uniqGetSettings() {
     offers: 'какой оффер показывать бесплатным, выбирает страница: репо uniq, web/src/offers.ts',
     notices: `отзывы со страницы и алерты «сервер не отвечает» идут в Телеграм id ${UNIQ_OWNER_TG}`,
     change: 'uniq_set_plan (платный: тарифы plan / removePlan, ссылка оплаты, секрет своего вебхука), uniq_set_free_plan (бесплатный)',
+  };
+}
+
+// ── Referral (friend links t.me/testtoyzbot?start=uniq_<id>) ─────────────────────────────────
+
+const REASON: Record<string, string> = {
+  no_referrer: 'пришёл не по ссылке друга, засчитывать некому',
+  already: 'уже был засчитан',
+  student: 'ученик курса, друзья-ученики не засчитываются',
+  off: 'бонус за друзей выключен (uniq_set_free_plan)',
+  channel: 'не был подписан на канал в момент первого ролика',
+  cap: 'у пригласившего уже максимум засчитанных друзей',
+};
+
+type StartRow = { at: string; src: string | null };
+async function starts(uid: number) {
+  const rows = await prisma.$queryRaw<StartRow[]>`
+    SELECT created_at::text AS at, metadata->>'src' AS src FROM events
+     WHERE telegram_id = ${BigInt(uid)} AND type IN ('uniq_start', 'uniq_open') ORDER BY created_at LIMIT 20`;
+  return rows.map((r) => ({ at: r.at.slice(0, 16) + ' UTC', src: r.src || '?' }));
+}
+
+type FirstRow = { at: string; meta: { credited?: boolean; reason?: string; referrer?: string } | null };
+async function firstVideo(uid: number) {
+  const r = await prisma.$queryRaw<FirstRow[]>`
+    SELECT created_at::text AS at, metadata AS meta FROM events
+     WHERE telegram_id = ${BigInt(uid)} AND type = 'uniq_first' ORDER BY created_at DESC LIMIT 1`;
+  if (!r[0]) return 'нет записи (первого ролика не было или он был до 17.12.2026, когда это начали записывать)';
+  const m = r[0].meta || {};
+  return `${r[0].at.slice(0, 16)} UTC: ${m.credited ? 'друг засчитан' : `не засчитан: ${REASON[m.reason || ''] || m.reason || '?'}`}`;
+}
+
+async function labels(ids: number[]) {
+  if (!ids.length) return new Map<string, string>();
+  const users = await prisma.user.findMany({ where: { telegramId: { in: ids.map((i) => BigInt(i)) } }, select: { telegramId: true, firstName: true, username: true } });
+  const by = new Map(users.map((u) => [String(u.telegramId), u]));
+  return new Map(ids.map((i) => [String(i), label(i, by.get(String(i)) ?? null)]));
+}
+
+/** Who brought this person, whom they brought, how they came, and why a friend did or did not count. */
+export async function uniqReferralInfo(user: string) {
+  const who = await resolveUser(user);
+  const fp = await freePlan();
+  const [asFriend, friends, came, first, channel] = await Promise.all([
+    prisma.uniqReferral.findUnique({ where: { friendId: BigInt(who.id) } }),
+    prisma.uniqReferral.findMany({ where: { referrerId: BigInt(who.id) }, orderBy: { createdAt: 'asc' } }),
+    starts(who.id),
+    firstVideo(who.id),
+    isChannelMember(who.id),
+  ]);
+  const names = await labels([...(asFriend ? [Number(asFriend.referrerId)] : []), ...friends.map((f) => Number(f.friendId))]);
+  const friendRows = await Promise.all(friends.map(async (f) => ({
+    friend: names.get(String(f.friendId)),
+    linkedAt: f.createdAt.toISOString().slice(0, 16) + ' UTC',
+    credited: f.creditedAt ? f.creditedAt.toISOString().slice(0, 16) + ' UTC' : 'нет',
+    firstVideo: f.creditedAt ? undefined : await firstVideo(Number(f.friendId)),
+  })));
+  const stats = await refStats(who.id, fp.friendCap);
+  return {
+    user: who.label,
+    cameFrom: came.length ? came : 'событий входа нет',
+    channel: channel === null ? 'Телеграм не ответил' : channel ? 'подписан на канал' : 'не подписан на канал',
+    firstVideo: first,
+    invitedBy: asFriend
+      ? { referrer: names.get(String(asFriend.referrerId)), linkedAt: asFriend.createdAt.toISOString().slice(0, 16) + ' UTC', credited: asFriend.creditedAt ? asFriend.creditedAt.toISOString().slice(0, 16) + ' UTC' : 'нет' }
+      : 'никто: в uniq_referrals нет привязки (пришёл не по ссылке друга или ссылка друга была уже после первого входа)',
+    friends: friendRows,
+    summary: `привёл ${stats.invited}, засчитано ${stats.credited} из ${stats.cap}; ссылка ${stats.link}`,
+    rule: 'друг засчитывается сам, когда сделал первый ролик, не ученик и (если нужно) подписан на канал. Привязка ставится, только если человек нажал ссылку друга; первый пригласивший побеждает.',
+  };
+}
+
+/**
+ * Manual credit (compensation, the friend came by another link, a bug): links friend → referrer if
+ * the friend has no referrer yet and credits now, without waiting for the first video. Refuses another
+ * referrer's friend, self, students and the friend cap. The referrer gets the usual bot message.
+ */
+export async function uniqRefCredit(actor: string, friendRaw: string, referrerRaw: string, note?: string) {
+  const [friend, referrer] = await Promise.all([resolveUser(friendRaw), resolveUser(referrerRaw)]);
+  if (friend.id === referrer.id) throw new StudioError('нельзя засчитать человека самому себе');
+  const fp = await freePlan();
+  if (fp.friendBonus === 0 || fp.friendCap === 0) throw new StudioError('бонус за друзей выключен в бесплатном тарифе (uniq_set_free_plan)');
+  const existing = await prisma.uniqReferral.findUnique({ where: { friendId: BigInt(friend.id) } });
+  if (existing && Number(existing.referrerId) !== referrer.id) {
+    const other = (await labels([Number(existing.referrerId)])).get(String(existing.referrerId));
+    throw new StudioError(`${friend.label} уже привязан к другому: ${other}${existing.creditedAt ? ' и засчитан ему' : ''}. Переносить друга нельзя; компенсацию можно дать через uniq_grant.`);
+  }
+  if (existing?.creditedAt) throw new StudioError(`${friend.label} уже засчитан ${referrer.label}`);
+  const tiers = await tiersForTelegram(friend.id).catch(() => ({}) as Record<string, number>);
+  if (uniqPaid(friend.id, tiers)) throw new StudioError(`${friend.label} ученик курса, друзья-ученики не засчитываются`);
+  const before = await refStats(referrer.id, fp.friendCap);
+  if (before.credited >= fp.friendCap) throw new StudioError(`у ${referrer.label} уже максимум друзей (${fp.friendCap}); больше дать можно через uniq_grant`);
+
+  if (!existing) {
+    await prisma.uniqReferral.createMany({ data: [{ friendId: BigInt(friend.id), referrerId: BigInt(referrer.id) }], skipDuplicates: true });
+  }
+  const upd = await prisma.uniqReferral.updateMany({
+    where: { friendId: BigInt(friend.id), referrerId: BigInt(referrer.id), creditedAt: null },
+    data: { creditedAt: new Date() },
+  });
+  if (!upd.count) throw new StudioError('не получилось засчитать: привязку только что изменили, проверь uniq_referral');
+  const sent = await notifyReferrerCredited(referrer.id, friend.id, before.credited + 1, fp);
+  await prisma.event.create({
+    data: { type: 'uniq_ref_manual', source: 'uniq', telegramId: BigInt(friend.id), metadata: { referrer: String(referrer.id), by: actor, linked: !existing, ...(note?.trim() ? { note: note.trim() } : {}) } },
+  }).catch((e) => console.error('[uniq mcp] ref credit log failed', e instanceof Error ? e.message : e));
+  const n = before.credited + 1;
+  return {
+    ok: true, friend: friend.label, referrer: referrer.label, linkedNow: !existing,
+    referrerNow: `${fp.perWeek + fp.friendBonus * n} роликов в неделю (засчитано друзей ${n} из ${fp.friendCap}), действует с нового токена: до 2 ч или после перезахода в уникализатор`,
+    notified: sent.ok ? 'пригласившему ушло сообщение в бот' : 'сообщение пригласившему не дошло (бот заблокирован или не запущен)',
   };
 }
