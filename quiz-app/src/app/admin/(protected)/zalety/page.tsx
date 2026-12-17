@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { cohorts, weekStats } from '@/lib/zalety/stats';
+import { listJournal, type JournalEntry } from '@/lib/zalety-agent/journal';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +30,7 @@ function Table({ head, rows }: { head: string[]; rows: (string | number)[][] }) 
 export default async function ZaletyAdmin({ searchParams }: { searchParams: Promise<{ d?: string }> }) {
   const { d } = await searchParams;
   const days = WINDOWS.find((x) => String(x) === d) ?? 7;
-  const [s, coh] = await Promise.all([weekStats(days), cohorts()]);
+  const [s, coh, journal] = await Promise.all([weekStats(days), cohorts(), listJournal(20)]);
   const back = (n: number | null, people: number) => (n === null ? 'идёт' : `${n} · ${pct(n, people)}`);
   const funnel: [string, number][] = [
     ['Экран подписки', s.subScreenPeople],
@@ -72,6 +73,25 @@ export default async function ZaletyAdmin({ searchParams }: { searchParams: Prom
       </p>
       <Table head={['неделя', 'новых', 'через 1', 'через 2', 'через 3']}
         rows={coh.slice(-10).reverse().map((c: Awaited<ReturnType<typeof cohorts>>[number]) => [c.cohort.slice(8, 10) + '.' + c.cohort.slice(5, 7), c.people, back(c.w1, c.people), back(c.w2, c.people), back(c.w3, c.people)])} />
+
+      <h2 style={h2}>Журнал агента</h2>
+      {journal.length ? (
+        <div style={{ display: 'grid', gap: 10, maxWidth: 820 }}>
+          {journal.map((j: JournalEntry) => (
+            <div key={j.id} style={{ border: '1px solid rgba(0,240,255,0.15)', borderRadius: 10, padding: '10px 14px', fontSize: '0.85rem', lineHeight: 1.45 }}>
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginBottom: 4 }}>
+                {j.at.slice(8, 10)}.{j.at.slice(5, 7)} · {j.verdict ? { kept: 'оставили', reverted: 'откатили', 'no-effect': 'без эффекта' }[j.verdict] ?? j.verdict : `замер ${j.checkAt.slice(8, 10)}.${j.checkAt.slice(5, 7)}`}
+                {j.pr ? <> · <a href={j.pr} style={{ color: 'inherit' }}>правка</a></> : null}
+              </div>
+              <div><b>Заметил:</b> {j.noticed}</div>
+              <div><b>Думаю:</b> {j.hypothesis}</div>
+              <div><b>Поменял:</b> {j.change}</div>
+              <div><b>Смотрю:</b> {j.metric}, было {j.baseline}</div>
+              {j.result ? <div><b>Через неделю:</b> {j.result}</div> : null}
+            </div>
+          ))}
+        </div>
+      ) : <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Записей пока нет.</p>}
 
       <h2 style={h2}>Поведение внутри</h2>
       <Table head={['шаг', 'людей', 'от открывших']} rows={funnel.map(([k, n]) => [k, n, pct(n, s.openPeople)])} />
