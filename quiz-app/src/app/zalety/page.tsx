@@ -296,7 +296,9 @@ function LockedCard({ more, onOpen }: { more: number; onOpen: () => void }) {
 
 // 02.12 Sasha: reel cards swipe sideways, so what comes after them (subscribe, referral, «скоро») is one
 // screen away instead of three. Scroll-snap, the next card peeks out; dots + «N из M» under the row.
-function PickCarousel({ children, count }: { children: React.ReactNode; count: number }) {
+// 17.12: the dots were the only hint that the week has more than one hit, and people scroll down, not
+// sideways: «N из M» next to them and a full-width «Следующий залёт →» right under the card.
+function PickCarousel({ children, count, onTrack }: { children: React.ReactNode; count: number; onTrack: Track }) {
   const row = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
   const onScroll = () => {
@@ -316,8 +318,16 @@ function PickCarousel({ children, count }: { children: React.ReactNode; count: n
         <div className="zl-dots">{Array.from({ length: count }, (_, i) => (
           <button key={i} type="button" aria-label={`Залёт ${i + 1}`} className={i === at ? 'zl-dot zl-dot-on' : 'zl-dot'} onClick={() => go(i)} />
         ))}</div>
+        <span className="zl-car-of">{at + 1} из {count}</span>
       </div>
       <div className="zl-car-row" ref={row} onScroll={onScroll}>{children}</div>
+      {at < count - 1 && (
+        <button type="button" className="zl-car-next" onClick={() => {
+          haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'light');
+          onTrack('card_next', { to: at + 2 });
+          go(at + 1);
+        }}>Следующий залёт →</button>
+      )}
     </div>
   );
 }
@@ -815,7 +825,7 @@ function ZaletyInner() {
           {data.picks.length === 0 ? (
             <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
-            <PickCarousel count={data.picks.length}>
+            <PickCarousel count={data.picks.length} onTrack={track}>
               {data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined}
                 onMore={() => { haptic(tgRef.current, 'light'); track('pick_open', { pos: p.pos, code: p.code }); feedY.current = window.scrollY; setPickCode(p.code); setView('pick'); window.scrollTo({ top: 0 }); }} />)}
             </PickCarousel>
@@ -1024,6 +1034,13 @@ function ZaletyInner() {
         .zl-car-row > .zl-pick .zl-open { margin-top: auto; }
         .zl-car-row > .zl-pick .zl-zahod { margin-bottom: 14px; }
         .zl-car-nav { display: flex; align-items: center; justify-content: space-between; padding: 0 16px 2px; font-size: 14px; color: var(--zl-muted); }
+        .zl-car-of { font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+        .zl-car-next {
+          display: flex; align-items: center; justify-content: center; width: calc(100% - 32px); margin: 10px 16px 0;
+          min-height: 48px; border-radius: 12px; cursor: pointer; background: var(--zl-accent-soft);
+          border: 1px solid var(--zl-accent); color: var(--zl-accent);
+          font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 15px; touch-action: manipulation;
+        }
         .zl-dots { display: flex; }
         .zl-dot { width: 22px; height: 44px; padding: 0; border: none; background: none; cursor: pointer; position: relative; touch-action: manipulation; }
         .zl-dot::after { content: ''; position: absolute; left: 7px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--zl-line); }
