@@ -10,6 +10,7 @@ export const UI_EVENTS = [
   'picker',        // niche picker shown (meta.first)
   'niche_blocked', // tried to change the niche before nextChange
   'card_view',     // a reel card scrolled into view (meta.pos, code)
+  'card_next',     // «Следующий залёт →» under the card (meta.to: which card of the week it moves to)
   'pick_open',     // «Разбор →» / the cover in the feed: the full breakdown opened (meta.pos, code)
   'speech_open',   // «Текст ролика» unfolded (meta.code)
   'prompt_copy',   // «Скопировать промпт» inside the breakdown (meta.code)
