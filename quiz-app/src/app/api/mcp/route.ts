@@ -17,7 +17,7 @@ import { SOURCES, SOURCE_LABEL } from '@/lib/studio/donory';
 import { LIB_BASES, type LibBase } from '@/lib/studio/library';
 import { guideMarkdown } from '@/lib/studio/guide';
 import { guideToMarkdown } from '@/lib/studio/carousel-guide';
-import { uniqFeedback, uniqGetSettings, uniqGrant, uniqPaidList, uniqReply, uniqRevoke, uniqSetFreePlan, uniqSetPlan, uniqStats, type UniqPlanPatch } from '@/lib/uniq/admin';
+import { uniqFeedback, uniqGetSettings, uniqGrant, uniqPaidList, uniqRefCredit, uniqReferralInfo, uniqReply, uniqRevoke, uniqSetFreePlan, uniqSetPlan, uniqStats, type UniqPlanPatch } from '@/lib/uniq/admin';
 import { canUseUniqTools } from '@/lib/uniq/admin-rules';
 import { FREE_LIMITS } from '@/lib/uniq/access';
 import {
@@ -297,6 +297,16 @@ function registerUniqTools(server: McpServer, actor: Actor) {
     description: 'Уникализатор: выключить «Безлимит» человеку (возврат, ошибка). user = Telegram id или @username. Человеку ничего не пишется.',
     inputSchema: { user: userRef, note: z.string().max(500).optional() },
   }, safe(async ({ user, note }: { user: string; note?: string }) => uniqRevoke(actor, user, note)));
+
+  server.registerTool('uniq_referral', {
+    description: 'Уникализатор, рефералка «Приведи друга»: по человеку (Telegram id или @username) показывает, как он пришёл (события входа с src: ref = по ссылке друга, tg_ДДММ = пост в канале, bc = рассылка, karusel = слово под каруселью), кто его привёл и засчитан ли он, кого привёл он сам (привязан когда, засчитан ли, почему нет), подписан ли на канал и чем кончился первый ролик. Используй, когда пишут «позвала друга, а мне ничего не открылось». Друг засчитывается сам после своего первого ролика; привязка есть, только если друг нажал ссылку пригласившего.',
+    inputSchema: { user: userRef },
+  }, safe(async ({ user }: { user: string }) => uniqReferralInfo(user)));
+
+  server.registerTool('uniq_ref_credit', {
+    description: 'Уникализатор: засчитать друга вручную, не дожидаясь его первого ролика (компенсация, друг пришёл не по той ссылке, сбой). friend и referrer = Telegram id или @username. Если у друга нет пригласившего, привязка ставится к referrer. Откажет, если друг уже привязан к другому, ученик курса, это тот же человек или у пригласившего максимум друзей (тогда компенсируй через uniq_grant). Пригласившему придёт обычное сообщение «друг засчитан». Сначала проверь через uniq_referral.',
+    inputSchema: { friend: userRef, referrer: userRef, note: z.string().max(500).optional() },
+  }, safe(async ({ friend, referrer, note }: { friend: string; referrer: string; note?: string }) => uniqRefCredit(actor, friend, referrer, note)));
 
   server.registerTool('uniq_paid_list', {
     description: 'Уникализатор: кто на «Безлимите» (активные и истёкшие за 60 дней; оплаты через вебхук и выданные вручную) и выручка: всего, за этот месяц по Москве, деление 50/50 Даня/Саша.',
