@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { weekStats } from '@/lib/zalety/stats';
+import { cohorts, weekStats } from '@/lib/zalety/stats';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +29,8 @@ function Table({ head, rows }: { head: string[]; rows: (string | number)[][] }) 
 export default async function ZaletyAdmin({ searchParams }: { searchParams: Promise<{ d?: string }> }) {
   const { d } = await searchParams;
   const days = WINDOWS.find((x) => String(x) === d) ?? 7;
-  const s = await weekStats(days);
+  const [s, coh] = await Promise.all([weekStats(days), cohorts()]);
+  const back = (n: number | null, people: number) => (n === null ? 'идёт' : `${n} · ${pct(n, people)}`);
   const funnel: [string, number][] = [
     ['Экран подписки', s.subScreenPeople],
     ['Нажали «Я подписался»', s.subRetryPeople],
@@ -64,6 +65,13 @@ export default async function ZaletyAdmin({ searchParams }: { searchParams: Prom
         ['…у четверти самых вовлечённых больше', `${s.timeP75} с`],
         ['Ошибок за окно', s.errors],
       ]} />
+
+      <h2 style={h2}>Возвращаемость по неделям</h2>
+      <p style={{ color: 'var(--text-muted)', margin: '0 0 8px', fontSize: '0.8rem' }}>
+        Неделя первого открытия (с понедельника, МСК) и сколько из этих людей открыли снова через 1, 2, 3 недели. Цель: через неделю 30%+.
+      </p>
+      <Table head={['неделя', 'новых', 'через 1', 'через 2', 'через 3']}
+        rows={coh.slice(-10).reverse().map((c: Awaited<ReturnType<typeof cohorts>>[number]) => [c.cohort.slice(8, 10) + '.' + c.cohort.slice(5, 7), c.people, back(c.w1, c.people), back(c.w2, c.people), back(c.w3, c.people)])} />
 
       <h2 style={h2}>Поведение внутри</h2>
       <Table head={['шаг', 'людей', 'от открывших']} rows={funnel.map(([k, n]) => [k, n, pct(n, s.openPeople)])} />
