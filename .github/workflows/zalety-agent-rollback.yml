@@ -1,0 +1,41 @@
+# Hourly: an agent's change that made «Залёты ниши» worse in its first two hours is reverted on master
+# and Sasha gets one message (quiz-app/scripts/zalety-agent/rollback.mjs).
+name: zalety-agent-rollback
+
+on:
+  schedule:
+    - cron: '20 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: zalety-agent-rollback
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Judge and revert
+        working-directory: quiz-app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STUDIO_KEY: ${{ secrets.ZALETY_AGENT_STUDIO_KEY }}
+        run: |
+          git config user.name "zalety-agent"
+          git config user.email "zalety-agent@users.noreply.github.com"
+          if gh pr list -R "$GITHUB_REPOSITORY" --state merged --limit 30 --json headRefName,labels,mergedAt \
+             --jq '[.[] | select((.headRefName|startswith("za/")) and (.headRefName|startswith("za/revert-")|not) and ((.labels|map(.name)|map(startswith("za-"))|any)|not))] | length' | grep -qv '^0$'; then
+            npm i --no-save playwright@1.49.1
+            npx playwright install --with-deps chromium
+          fi
+          node scripts/zalety-agent/rollback.mjs
