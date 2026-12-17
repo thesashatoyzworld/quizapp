@@ -8,6 +8,7 @@ import { outside } from './zone.mjs';
 const PROD = process.env.PROD ?? 'https://world.thesashatoyz.com';
 const KEY = process.env.STUDIO_KEY;
 const repo = process.env.GITHUB_REPOSITORY;
+const FORCE = Number(process.env.FORCE_BAD) || 0;   // manual test of the revert: this PR counts as bad
 const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', ...opts }).trim();
 const gh = (...args) => sh('gh', args);
 const api = (body) => fetch(`${PROD}/api/zalety-agent/verdict`, {
@@ -19,9 +20,9 @@ for (const l of ['za-ok', 'za-reverted', 'za-stuck']) { try { gh('label', 'creat
 const prs = JSON.parse(gh('pr', 'list', '-R', repo, '--state', 'merged', '--limit', '30',
   '--json', 'number,title,headRefName,mergedAt,mergeCommit,labels,url'));
 const now = Date.now();
-const due = prs.filter((p) => p.headRefName.startsWith('za/') && !p.headRefName.startsWith('za/revert-')
+const due = prs.filter((p) => p.number === FORCE || (p.headRefName.startsWith('za/') && !p.headRefName.startsWith('za/revert-')
   && !p.labels.some((l) => l.name.startsWith('za-'))
-  && now - Date.parse(p.mergedAt) >= 2 * 3600e3 && now - Date.parse(p.mergedAt) <= 26 * 3600e3);
+  && now - Date.parse(p.mergedAt) >= 2 * 3600e3 && now - Date.parse(p.mergedAt) <= 26 * 3600e3));
 if (!due.length) { console.log('нечего проверять'); process.exit(0); }
 
 // the live app on real people, once per run
@@ -32,7 +33,8 @@ try {
 
 for (const p of due.sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt))) {
   const v = await api({ from: p.mergedAt, hours: 2 });
-  const reasons = [...(v.reasons ?? []), ...(smokeOk ? [] : ['проверка прода на людях или в браузере не прошла'])];
+  const reasons = [...(v.reasons ?? []), ...(smokeOk ? [] : ['проверка прода на людях или в браузере не прошла']),
+    ...(p.number === FORCE ? ['проверка отката вручную'] : [])];
   console.log(`#${p.number} ${p.title}: ${reasons.length ? reasons.join('; ') : 'в норме'}`, JSON.stringify(v.now ?? {}));
   if (!reasons.length) { gh('pr', 'edit', String(p.number), '-R', repo, '--add-label', 'za-ok'); continue; }
 

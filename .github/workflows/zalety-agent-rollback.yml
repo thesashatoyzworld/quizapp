@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: '20 * * * *'
   workflow_dispatch:
+    inputs:
+      force_bad:
+        description: 'PR number to treat as bad (test of the revert)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -30,10 +35,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           STUDIO_KEY: ${{ secrets.ZALETY_AGENT_STUDIO_KEY }}
+          FORCE_BAD: ${{ inputs.force_bad }}
         run: |
           git config user.name "zalety-agent"
           git config user.email "zalety-agent@users.noreply.github.com"
-          if gh pr list -R "$GITHUB_REPOSITORY" --state merged --limit 30 --json headRefName,labels,mergedAt \
+          if [ -n "$FORCE_BAD" ] || gh pr list -R "$GITHUB_REPOSITORY" --state merged --limit 30 --json headRefName,labels,mergedAt \
              --jq '[.[] | select((.headRefName|startswith("za/")) and (.headRefName|startswith("za/revert-")|not) and ((.labels|map(.name)|map(startswith("za-"))|any)|not))] | length' | grep -qv '^0$'; then
             npm i --no-save playwright@1.49.1
             npx playwright install --with-deps chromium
