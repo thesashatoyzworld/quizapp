@@ -70,3 +70,4 @@ quiz-app/
 │       └── useTelegram.ts # Telegram WebApp hook
 └── .env.example           # Environment variables
 ```
+
