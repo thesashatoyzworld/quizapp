@@ -272,6 +272,33 @@ async function notifyAdminMkDengiWeb(amount: number, email: string, phone: strin
  * оплаты на сервер уникализатора. Сумму с ценой тарифа сверяет сервер: недоплата там придерживается,
  * Дане алерт. Сервер не ответил дважды: событие uniq_pay_fail и сообщение Дане, выдаст руками.
  */
+/** «Имя @ник (id)» для уведомления: из users, иначе спрашиваем Телеграм (getChat работает, раз человек писал боту). */
+async function tgLabel(uid: string | number): Promise<string> {
+  let name = '';
+  let username: string | null = null;
+  try {
+    const u = await prisma.user.findUnique({ where: { telegramId: BigInt(uid) }, select: { firstName: true, username: true } });
+    name = u?.firstName?.trim() || '';
+    username = u?.username || null;
+  } catch { /* идём в Телеграм */ }
+  if (!name && !username && BOT_TOKEN) {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/getChat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: uid }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        name = [data.result.first_name, data.result.last_name].filter(Boolean).join(' ').trim();
+        username = data.result.username ?? null;
+      }
+    } catch { /* остаётся id */ }
+  }
+  const who = [name, username ? `@${username}` : ''].filter(Boolean).join(' ');
+  return who ? `${who} (id ${uid})` : `TG ${uid}`;
+}
+
 async function handleUniqPayment(body: Record<string, unknown>, orderId: string) {
   const prods = body.products as Record<string, Record<string, string>> | undefined;
   const first = prods?.['0'] || (Array.isArray(prods) ? prods[0] : undefined);
@@ -317,7 +344,7 @@ async function handleUniqPayment(body: Record<string, unknown>, orderId: string)
     status = r.duplicate ? 'повторное уведомление, уже включён' : 'безлимит включён';
   }
   if (!already) {
-    await notifyAdmin(`💳 Уникализатор «Безлимит» (${parsed.plan})\n\n${amount.toLocaleString('ru-RU')} ₽ от TG ${parsed.uid}\n${status}\nOrder: ${orderId}`, { alsoWork: true, parseMode: null });
+    await notifyAdmin(`💳 Уникализатор «Безлимит» (${parsed.plan})\n\n${amount.toLocaleString('ru-RU')} ₽ от ${await tgLabel(parsed.uid)}\n${status}\nOrder: ${orderId}`, { alsoWork: true, parseMode: null });
   }
   console.log(`[Prodamus Webhook] uniq ${orderId}: ${amount} ₽, ${status}`);
 }
