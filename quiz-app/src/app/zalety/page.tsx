@@ -9,6 +9,7 @@ import OpenInBrowser from '@/components/OpenInBrowser';
 // which hook to take. Data: /api/cabinet/zalety (picks come from the bank of donors).
 
 const BOT_URL = 'https://t.me/testtoyzbot';
+// 17.12: the agent's fence was tested with this line (za/fence-test).
 // Microsoft Clarity is loaded for the whole site (components/ClarityTag); this page only adds tags.
 type ClarityFn = (...args: unknown[]) => void;
 
