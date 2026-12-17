@@ -9,7 +9,8 @@ const PROD = process.env.PROD ?? 'https://world.thesashatoyz.com';
 const KEY = process.env.STUDIO_KEY;
 const repo = process.env.GITHUB_REPOSITORY;
 const FORCE = Number(process.env.FORCE_BAD) || 0;   // manual test of the revert: this PR counts as bad
-const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', ...opts }).trim();
+// with stdio 'inherit' execFileSync returns null: that is a pass, not a failure (17.12 a passed smoke read as failed)
+const sh = (cmd, args, opts = {}) => String(execFileSync(cmd, args, { encoding: 'utf8', ...opts }) ?? '').trim();
 const gh = (...args) => sh('gh', args);
 const api = (body) => fetch(`${PROD}/api/zalety-agent/verdict`, {
   method: 'POST', headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
