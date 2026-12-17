@@ -1,0 +1,77 @@
+# The «Залёты ниши» agent merges its own changes (17.12.2026 Sasha: full autonomy inside the app).
+# A pull request from a za/ branch of this repo merges itself when:
+#   1. every changed file is inside the zone (quiz-app/scripts/zalety-agent/zone.mjs),
+#   2. it brings no new type errors compared to master,
+#   3. the Vercel preview passes the smoke on real people and in a browser.
+# Anything else fails and stays open; the agent reports it. The fence lives outside the zone.
+name: zalety-agent
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [master]
+
+permissions:
+  contents: write
+  pull-requests: write
+  statuses: read
+
+concurrency:
+  group: zalety-agent-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    if: startsWith(github.head_ref, 'za/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fence (only the app's files)
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          git diff --name-only origin/${{ github.base_ref }}...HEAD | tee changed.txt
+          node quiz-app/scripts/zalety-agent/zone.mjs < changed.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: quiz-app/package-lock.json
+
+      - name: Install
+        working-directory: quiz-app
+        run: npm ci
+
+      - name: No new type errors
+        run: |
+          git worktree add ../base origin/${{ github.base_ref }}
+          ln -s "$PWD/quiz-app/node_modules" ../base/quiz-app/node_modules
+          (cd ../base/quiz-app && npx tsc --noEmit -p . > /tmp/tsc-base.txt 2>&1 || true)
+          (cd quiz-app && npx tsc --noEmit -p . > /tmp/tsc-head.txt 2>&1 || true)
+          node quiz-app/scripts/zalety-agent/tsc-new.mjs /tmp/tsc-base.txt /tmp/tsc-head.txt
+
+      - name: Wait for the Vercel preview
+        id: preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node quiz-app/scripts/zalety-agent/wait-preview.mjs "${{ github.event.pull_request.head.sha }}" "${{ github.head_ref }}"
+
+      - name: Smoke on the preview (real people + browser)
+        working-directory: quiz-app
+        env:
+          BASE: ${{ steps.preview.outputs.url }}
+          STUDIO_KEY: ${{ secrets.ZALETY_AGENT_STUDIO_KEY }}
+        run: |
+          npm i --no-save playwright@1.49.1
+          npx playwright install --with-deps chromium
+          node scripts/zalety-agent/smoke.mjs
+
+      - name: Merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr merge ${{ github.event.pull_request.number }} --squash --delete-branch
