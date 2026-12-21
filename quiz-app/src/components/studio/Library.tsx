@@ -20,7 +20,7 @@ interface Filters {
   overlap: boolean;
 }
 const EMPTY: Filters = { q: '', grade: '', group: '', core: false, unused: false, source: '', overlap: false };
-const GROUP_LABEL: Record<LibBase, string> = { position: 'Категория', story: 'Тема', problem: 'Портрет' };
+const GROUP_LABEL: Record<LibBase, string> = { position: 'Категория', story: 'Тема', problem: 'Портрет', tool: 'Тема' };
 
 async function post(op: string, payload: Record<string, unknown>) {
   const res = await fetch('/api/studio', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op, ...payload }) });

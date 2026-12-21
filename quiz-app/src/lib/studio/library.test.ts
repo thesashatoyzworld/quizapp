@@ -103,3 +103,23 @@ test('фильтры библиотеки', () => {
   assert.deepEqual(filterLibrary(list, { q: 'секунды' }).map((x) => x.id), ['b']);
   assert.deepEqual(filterLibrary(list, { unused: true }).map((x) => x.id), ['c']);
 });
+
+
+test('tools: parseTools maps instrumenty.json, search finds by words in any form', async () => {
+  const { parseTools } = await import('./library-parse');
+  const parsed = parseTools([
+    { code: 'w-kontent-plan-1', nazvanie: 'Коллекция Контента', vid: 'voprosy', tema: 'kontent', zachem: 'достать темы из своей работы',
+      kogda: 'нечего писать', telo: '### Заголовки\n- Какую проблему вы решили на этой неделе?', klyuchi: ['опилки'], istochnik: 'Воркшоп', src: 'w-kontent-plan', doslovno: 1 },
+    { code: 'x-2', nazvanie: 'Пустой' },
+  ]);
+  assert.equal(parsed.length, 1);
+  const p = parsed[0];
+  assert.equal(p.base, 'tool');
+  assert.equal(p.group, 'Контент');
+  assert.equal(p.visibility, 'all');
+  assert.match(p.body, /Какую проблему/);
+  const entry = { ...p, id: 'tool:' + p.code, updatedBy: 'import', updatedAt: '' } as unknown as LibraryEntry;
+  assert.deepEqual(filterLibrary([entry], { base: 'tool', q: 'вопросов контента' }).map((x) => x.code), ['w-kontent-plan-1']);
+  assert.deepEqual(filterLibrary([entry], { q: 'опилки' }).length, 1);
+  assert.deepEqual(filterLibrary([entry], { q: 'вопросы рилсы' }).length, 0);
+});
