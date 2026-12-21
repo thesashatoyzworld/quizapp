@@ -5,10 +5,14 @@ import { waitForTelegramWebApp, type TelegramWebAppLike } from '@/lib/telegram-r
 import { trackSection } from '@/lib/cabinet-track';
 import { previewAs } from '@/lib/uniq/preview';
 import OpenInBrowser from '@/components/OpenInBrowser';
+import { buildOpenerUrl, type TgLaunch } from '@/lib/uniq/opener';
+import type { Bought } from '@/lib/uniq/access';
 
 // Section «Уникализатор»: one reel in, up to 5 slightly different versions out.
-// The cabinet only hands a signed token (/api/cabinet/uniq); upload, ffmpeg work,
-// the queue and the 5-per-video limit live on the VPS (uniq.thesashatoyz.com).
+// The cabinet only does the gate (login, access, channel subscription) and hands a signed token
+// (/api/cabinet/uniq). The tool itself is the standalone page on uniq.thesashatoyz.com (Danya's
+// repo): after the gate this page redirects there with the token in the hash (opener).
+// The old in-cabinet page below stays as a rollback: UNIQ_LEGACY_PAGE=1, or ?legacy=1 for admins.
 
 const BOT_URL = 'https://t.me/testtoyzbot';
 const POLL_MS = 2000;
@@ -29,7 +33,9 @@ type RefStats = { link: string; invited: number; credited: number; cap: number }
 type Plan = { w: number; v: number };
 type Week = { limit: number; used: number; nextAt: number | null };
 type Offer = 'uroven' | 'potok' | '360';
-type Access = { token: string; url: string; max: number; free?: boolean; plan?: Plan; ref?: RefStats | null; offer?: Offer | null };
+type Access = { token: string; url: string; max: number; free?: boolean; plan?: Plan; ref?: RefStats | null; offer?: Offer | null; bought?: Bought | null; freePlan?: unknown };
+// Gate extras for the opener: who, who sells «Безлимит», whether to stay on the legacy page.
+type Gate = { name: string | null; seller: string; legacy: boolean; until: number | null };
 
 const plural = (n: number, one: string, few: string, many: string) => {
   const a = n % 10, b = n % 100;
@@ -88,6 +94,21 @@ function UniqInner() {
   const access = useRef<Access | null>(null);
   const [acc, setAcc] = useState<Access | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const gate = useRef<Gate>({ name: null, seller: '', legacy: false, until: null });
+
+  // Opener: hand the person to the standalone page. Returns false when the legacy page should stay.
+  const openStandalone = useCallback((): boolean => {
+    const a = access.current;
+    if (!a || gate.current.legacy) return false;
+    const qs = new URLSearchParams(window.location.search);
+    const url = buildOpenerUrl(a.token, {
+      free: !!a.free, plan: a.plan ?? null, ref: a.ref ?? null, offer: a.offer ?? null, bought: a.bought ?? null, freePlan: a.freePlan ?? null, max: a.max,
+      name: gate.current.name, src: qs.get('src'), cta: qs.get('cta'), seller: gate.current.seller,
+      until: gate.current.until, ...(previewAs() ? { as: 'free' as const } : {}),
+    }, window.location.hash, tgRef.current as TgLaunch);
+    window.location.replace(url);
+    return true;
+  }, []);
 
   // Fresh token from the cabinet. Returns the HTTP status for the caller to branch on.
   const loadAccess = useCallback(async (checked: boolean | 'auto' = false): Promise<{ status: number; error?: string; code?: string }> => {
@@ -96,15 +117,16 @@ function UniqInner() {
     const qs = new URLSearchParams(window.location.search);
     if (previewAs()) p.set('as', 'free');
     // Campaign links (/uniq?src=bc&cta=360): the cabinet logs the source and picks the offer.
-    for (const k of ['cta', 'src'] as const) { const v = qs.get(k); if (v) p.set(k, v); }
+    for (const k of ['cta', 'src', 'legacy'] as const) { const v = qs.get(k); if (v) p.set(k, v); }
     if (checked === 'auto') p.set('auto', '1');
     else if (checked) p.set('checked', '1');
     const res = await fetch(`/api/cabinet/uniq${p.toString() ? `?${p}` : ''}`, { headers, credentials: 'same-origin', cache: 'no-store' });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.token) {
-      access.current = { token: data.token, url: String(data.url).replace(/\/+$/, ''), max: data.max || 5, free: !!data.free, plan: data.plan, ref: data.ref || null, offer: ['uroven', 'potok', '360'].includes(data.offer) ? data.offer : null };
+      access.current = { token: data.token, url: String(data.url).replace(/\/+$/, ''), max: data.max || 5, free: !!data.free, plan: data.plan, ref: data.ref || null, offer: ['uroven', 'potok', '360'].includes(data.offer) ? data.offer : null, bought: data.bought ?? null, freePlan: data.freePlan ?? null };
       setAcc(access.current);
       setMax(access.current.max);
+      gate.current = { name: typeof data.name === 'string' ? data.name : null, seller: typeof data.seller === 'string' ? data.seller : '', legacy: !!data.legacy, until: typeof data.until === 'number' ? data.until : null };
     }
     if (data.channel) setChannel(String(data.channel));
     return { status: res.status, error: data.error, code: data.code };
@@ -143,15 +165,16 @@ function UniqInner() {
     if (!silent) setSubBusy(false);
     if (access.current && !subOpen.current) {
       subOpen.current = true;
-      setState('ok');
       trackSection('uniq', tgRef.current?.initDataUnsafe?.user?.id ?? null);
+      if (openStandalone()) { setState('load'); return; }
+      setState('ok');
       track('open');
       const me = await vpsGet('/api/me').catch(() => null);
       if (me?.status === 200) setWeek((me.data.week as Week) || null);
       return;
     }
     if (!silent) setSubMsg(r.code === 'subscribe' ? 'Пока не вижу подписку. Подпишись и нажми ещё раз.' : 'Не получилось проверить. Попробуй ещё раз.');
-  }, [loadAccess, track, vpsGet]);
+  }, [loadAccess, track, vpsGet, openStandalone]);
 
   // While the subscribe screen is up: re-check when the person comes back from the channel
   // and every 5 s for 3 minutes (the mini app often stays visible behind the channel).
@@ -187,8 +210,9 @@ function UniqInner() {
         if (r.status === 401) { setState('guest'); return; }
         if (r.status === 403) { setState(r.code === 'subscribe' ? 'subscribe' : 'locked'); return; }
         if (!access.current) { setBrokenMsg(r.error || 'Не получилось открыть раздел. Обнови страницу.'); setState('broken'); return; }
-        setState('ok');
         trackSection('uniq', id);
+        if (openStandalone()) return; // spinner stays until the standalone page loads
+        setState('ok');
         track('open');
         // Resume a job that is still in work (page reopened mid-processing), or show the last
         // finished one: long videos take half an hour and people close the page meanwhile.
@@ -200,7 +224,7 @@ function UniqInner() {
       }
     })();
     return () => { stop = true; };
-  }, [loadAccess, vpsGet]);
+  }, [loadAccess, vpsGet, openStandalone]);
 
   // Poll the job every 2 s while it is queued or running.
   const jobId = job?.id;
@@ -959,10 +983,10 @@ function OfferCard({ kind, uid, tg, onTrack }: { kind: Offer; uid: number | null
   // ?u= lets the course landing bind the checkout to this Telegram account.
   const o = kind === 'uroven' && uid ? { ...base, url: `${base.url}&u=${uid}` } : base;
   useEffect(() => { onTrack(`cta_view_${kind}`); }, [kind, onTrack]);
+  // Our landing and payment open in the same Mini App window (not the external browser, 30.11).
   const open = (e: React.MouseEvent<HTMLAnchorElement>) => {
     onTrack(`cta_click_${kind}`);
-    const t = tg as (TelegramWebAppLike & { openLink?: (u: string) => void }) | null;
-    if (t?.openLink) { e.preventDefault(); t.openLink(o.url); }
+    if (tg) { e.preventDefault(); window.location.href = o.url; }
   };
   return (
     <section className="un-offer" aria-label={o.title}>

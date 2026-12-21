@@ -8,6 +8,9 @@ import { grantAccess } from '@/lib/access';
 import { startForDeal, startForUroven } from '@/lib/start360';
 import { onBronPaid } from '@/lib/bron360';
 import { UNIQ_ADMINS } from '@/lib/uniq/access';
+import { UNIQ_OWNER_TG } from '@/lib/uniq/owner';
+import { relayUniqPayment } from '@/lib/uniq/pay';
+import { UNIQ_PRODUCT_NAME, UNIQ_PRODUCT_SLUG, isUniqOrderId, parseUniqOrderId } from '@/lib/uniq/pay-rules';
 import { getDeal, countPayment, dealProduct, parseDealOrderId, alreadyProcessed } from '@/lib/deals';
 import { markDuePaid } from '@/lib/payment-dues';
 import { matchPayer } from '@/lib/payer-match';
@@ -263,6 +266,89 @@ async function notifyAdminMkDengiWeb(amount: number, email: string, phone: strin
   await notifyAdmin(text, { alsoWork: true, parseMode: null });
 }
 
+/**
+ * Уникализатор, «Безлимит»: order_id uniq_<тариф>_<tg>_<хвост>. Ссылку на Продамус собирает сервер
+ * уникализатора (тарифы и цены ведёт Даня, репо uniq, pay.js). Здесь: продажа в выручку Саши и пересылка
+ * оплаты на сервер уникализатора. Сумму с ценой тарифа сверяет сервер: недоплата там придерживается,
+ * Дане алерт. Сервер не ответил дважды: событие uniq_pay_fail и сообщение Дане, выдаст руками.
+ */
+/** «Имя @ник (id)» для уведомления: из users, иначе спрашиваем Телеграм (getChat работает, раз человек писал боту). */
+async function tgLabel(uid: string | number): Promise<string> {
+  let name = '';
+  let username: string | null = null;
+  try {
+    const u = await prisma.user.findUnique({ where: { telegramId: BigInt(uid) }, select: { firstName: true, username: true } });
+    name = u?.firstName?.trim() || '';
+    username = u?.username || null;
+  } catch { /* идём в Телеграм */ }
+  if (!name && !username && BOT_TOKEN) {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/getChat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: uid }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        name = [data.result.first_name, data.result.last_name].filter(Boolean).join(' ').trim();
+        username = data.result.username ?? null;
+      }
+    } catch { /* остаётся id */ }
+  }
+  const who = [name, username ? `@${username}` : ''].filter(Boolean).join(' ');
+  return who ? `${who} (id ${uid})` : `TG ${uid}`;
+}
+
+async function handleUniqPayment(body: Record<string, unknown>, orderId: string) {
+  const prods = body.products as Record<string, Record<string, string>> | undefined;
+  const first = prods?.['0'] || (Array.isArray(prods) ? prods[0] : undefined);
+  const amount = parseInt(String(first?.sum ?? first?.price ?? body.sum ?? ''), 10) || 0;
+  const parsed = parseUniqOrderId(orderId);
+  const tell = (text: string) => sendBotMessage(UNIQ_OWNER_TG, text, undefined, null).catch((e) => console.error('[uniq pay] owner message failed', e));
+  const logFail = (error: string) => prisma.event.create({
+    data: {
+      type: 'uniq_pay_fail', source: 'uniq', telegramId: parsed ? BigInt(parsed.uid) : null,
+      metadata: { orderId, amount, plan: parsed?.plan ?? null, error },
+    },
+  }).catch((e) => console.error('[uniq pay] fail event insert failed', e));
+
+  if (!parsed) {
+    await logFail('order_id не разобран');
+    await tell(`Оплата уникализатора ${amount} ₽ с непонятным номером заказа ${orderId}. Безлимит не включён, разберись и выдай руками uniq_grant.`);
+    await notifyAdmin(`⚠️ Уникализатор: оплата ${amount} ₽, заказ ${orderId} не разобран, безлимит не включён`, { alsoWork: true, parseMode: null });
+    return;
+  }
+
+  // Выручка Саши: как у других товаров, покупка в purchases. Повторный вебхук ту же покупку не дублирует.
+  await prisma.product.upsert({
+    where: { slug: UNIQ_PRODUCT_SLUG },
+    create: { slug: UNIQ_PRODUCT_SLUG, name: UNIQ_PRODUCT_NAME, price: amount, type: 'one_time' },
+    update: {},
+  }).catch((e) => console.error('[uniq pay] product upsert failed', e));
+  const already = await prisma.purchase.findFirst({ where: { prodamusOrderId: orderId }, select: { id: true } }).catch(() => null);
+  if (!already) await createPurchase(Number(parsed.uid), UNIQ_PRODUCT_SLUG, amount, 'uniq', orderId);
+
+  const r = await relayUniqPayment({ uid: parsed.uid, rub: amount, ref: orderId, plan: parsed.plan });
+  let status: string;
+  if (!r.ok) {
+    status = `⚠️ безлимит НЕ включён: сервер уникализатора не ответил (${r.error}). Дане написал`;
+    await logFail(r.error);
+    await tell(
+      `Оплата уникализатора пришла, а безлимит не включился: сервер не ответил (${r.error}).\n` +
+      `Человек ${parsed.uid}, тариф ${parsed.plan}, ${amount} ₽, заказ ${orderId}.\n` +
+      `Включи руками: uniq_grant user=${parsed.uid} plan=${parsed.plan} rub=${amount}`,
+    );
+  } else if (!r.granted) {
+    status = `⚠️ безлимит не включён: ${r.held || 'сервер придержал оплату'}. Даня получил алерт`;
+  } else {
+    status = r.duplicate ? 'повторное уведомление, уже включён' : 'безлимит включён';
+  }
+  if (!already) {
+    await notifyAdmin(`💳 Уникализатор «Безлимит» (${parsed.plan})\n\n${amount.toLocaleString('ru-RU')} ₽ от ${await tgLabel(parsed.uid)}\n${status}\nOrder: ${orderId}`, { alsoWork: true, parseMode: null });
+  }
+  console.log(`[Prodamus Webhook] uniq ${orderId}: ${amount} ₽, ${status}`);
+}
+
 type DealRow = NonNullable<Awaited<ReturnType<typeof getDeal>>>;
 type DealProduct = NonNullable<ReturnType<typeof dealProduct>>;
 
@@ -512,6 +598,11 @@ export async function POST(request: NextRequest) {
       if (!already) await createPurchase(tg, CATALOG.bron_360.slug, amount, 'bron360', orderId);
       const u = await prisma.user.findUnique({ where: { telegramId: BigInt(tg) }, select: { username: true } }).catch(() => null);
       await onBronPaid(tg, orderId, amount, u?.username ?? null);
+      return NextResponse.json({ success: true });
+    }
+
+    if (isUniqOrderId(orderId)) {
+      await handleUniqPayment(body, orderId as string);
       return NextResponse.json({ success: true });
     }
 

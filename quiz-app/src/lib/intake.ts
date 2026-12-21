@@ -346,7 +346,7 @@ export async function pauseIntake(intake: IntakeRow, chatId: number): Promise<vo
   await sendBotMessage(chatId, INTAKE_TEXTS.laterBye);
 }
 
-async function finishIntake(intake: IntakeRow, chatId: number): Promise<void> {
+export async function finishIntake(intake: IntakeRow, chatId: number): Promise<void> {
   await prisma.intake.update({
     where: { id: intake.id },
     data: { status: 'done', completedAt: new Date() },
@@ -405,7 +405,8 @@ export async function handleIntakeMessage(
 async function hasOpenExtraQuestion(intakeId: string) {
   // Последний добивающий вопрос Саши без ответа после него.
   const last = await prisma.intakeAnswer.findFirst({
-    where: { intakeId, step: EXTRA_STEP, extraQuestion: { not: null }, kind: 'question' },
+    // rawText = null: вопросы Саши. Уточнения брони 360 (rawText 'auto360') отвечаются в мини-аппе, не в чате.
+    where: { intakeId, step: EXTRA_STEP, extraQuestion: { not: null }, kind: 'question', rawText: null },
     orderBy: { createdAt: 'desc' },
   });
   if (!last) return null;

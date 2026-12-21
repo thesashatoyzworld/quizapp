@@ -5,7 +5,7 @@
 // order_id = bron360_<tg>_<хвост>, вебхук → onBronPaid (lib/bron360.ts).
 // k=test: Саша проверяет цепочку целиком за 10 ₽ (только UNIQ_ADMINS).
 
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { trackEvent } from '@/lib/notion';
 import { cardFields, readCard } from '@/lib/payform-card';
 import { BRON_PRICE } from '@/content/bron360';
@@ -45,14 +45,28 @@ export async function GET(request: NextRequest) {
   };
 
   const src = (q.get('src') || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32);
-  try {
-    await trackEvent({
+  // Не ждём записи события: экран оплаты открывается сразу.
+  after(async () => {
+    try {
+      await trackEvent({
       event_type: 'checkout_open',
       utm_source: src ? `bron360_${src}` : 'bron360',
       metadata: { tag: 'bron360', price, order_id: orderId, src: src || null, tg, test: test || undefined },
     });
-  } catch {}
+    } catch {}
+  });
 
   const url = `${FORM}?${Object.keys(fields).map((k) => `${k}=${encodeURIComponent(fields[k])}`).join('&')}`;
-  return NextResponse.redirect(url, 302);
+  // Внутри Telegram форма Продамуса грузится долго (50 файлов), а пустой экран выглядит как зависание.
+  // Сначала мгновенно показываем «открываю оплату», потом уходим на форму.
+  const safe = JSON.stringify(url).replace(/</g, '\\u003c');
+  const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Оплата брони</title><style>
+html,body{margin:0;height:100%;background:#0b0b0c;color:#f2f2f2;font:16px/1.4 -apple-system,system-ui,sans-serif}
+.w{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}
+.s{width:36px;height:36px;border:3px solid #333;border-top-color:#f2f2f2;border-radius:50%;animation:r .8s linear infinite}
+@keyframes r{to{transform:rotate(360deg)}}p{margin:0;opacity:.75;font-size:14px}
+</style></head><body><div class="w"><div class="s"></div><div>Открываю оплату брони</div><p>форма платёжной системы, это займёт несколько секунд</p></div>
+<script>location.replace(${safe})</script></body></html>`;
+  return new NextResponse(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
 }

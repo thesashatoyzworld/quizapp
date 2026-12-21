@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import ClarityTag from "@/components/ClarityTag";
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -56,6 +57,7 @@ export default function RootLayout({
       </head>
       <body>
         {children}
+        <ClarityTag />
       </body>
     </html>
   );
