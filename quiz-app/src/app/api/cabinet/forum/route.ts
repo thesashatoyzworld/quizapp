@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import {
-  CATEGORIES, FORUM_ADMINS, LIMITS, addComment, cleanText, ensureMember, isCategory, loadAuthors,
-  notifyNewPost, ownImages, postTitle, resolveViewer,
+  CATEGORIES, FORUM_ADMINS, LEVELS, LIMITS, addComment, cleanText, ensureMember, isCategory, levelOf,
+  loadAuthors, loadLikes, loadNotifications, loadPoints, markRead, nextLevelAt, notifyNewPost, ownImages,
+  postTitle, resolveViewer, toggleLike, unreadCount,
 } from '@/lib/forum';
 
 export const runtime = 'nodejs';
@@ -11,6 +12,9 @@ export const runtime = 'nodejs';
 //
 //   GET  /api/cabinet/forum                → лента веток
 //   GET  /api/cabinet/forum?post=<id>      → ветка целиком с комментариями
+//   GET  /api/cabinet/forum?view=leaders   → рейтинг: 30 дней и всё время
+//   GET  /api/cabinet/forum?view=notif     → уведомления (и отметка «прочитано»)
+//   GET  /api/cabinet/forum?q=<текст>      → поиск по веткам и ответам
 //   POST /api/cabinet/forum { action, ... } → post | comment | delete | pin | solve
 //
 // Опознание и доступ — в resolveViewer (src/lib/forum.ts).
@@ -35,6 +39,16 @@ export async function GET(request: NextRequest) {
     const me = { id: String(viewer.telegramId), isAdmin: viewer.isAdmin };
     const admins = new Set([...FORUM_ADMINS].map(String));
 
+    if (request.nextUrl.searchParams.get('view') === 'notif') {
+      const items = await loadNotifications(viewer.telegramId);
+      await markRead(viewer.telegramId);
+      return NextResponse.json({ success: true, identified: true, allowed: true, me, items });
+    }
+
+    if (request.nextUrl.searchParams.get('view') === 'leaders') {
+      return NextResponse.json({ success: true, identified: true, allowed: true, me, ...(await leaders(viewer.telegramId, admins)) });
+    }
+
     const postId = request.nextUrl.searchParams.get('post');
     if (postId) {
       const post = await prisma.forumPost.findFirst({ where: { id: postId, deleted: false } });
@@ -43,13 +57,18 @@ export async function GET(request: NextRequest) {
         where: { postId },
         orderBy: { createdAt: 'asc' },
       });
-      const authors = await loadAuthors([post.authorTg, ...comments.map((c) => c.authorTg)]);
+      const [authors, likes] = await Promise.all([
+        loadAuthors([post.authorTg, ...comments.map((c) => c.authorTg)]),
+        loadLikes([post.id, ...comments.map((c) => c.id)], viewer.telegramId),
+        markRead(viewer.telegramId, post.id),
+      ]);
       return NextResponse.json({
         success: true, identified: true, allowed: true, me,
         post: {
           id: post.id, category: post.category, title: post.title, body: post.body,
           images: post.images, pinned: post.pinned, solved: post.solved,
           createdAt: post.createdAt, commentCount: post.commentCount,
+          likeCount: likes.count.get(post.id) ?? 0, liked: likes.mine.has(post.id),
           waiting: waiting(post, admins),
           author: authors.get(String(post.authorTg)),
         },
@@ -61,14 +80,32 @@ export async function GET(request: NextRequest) {
             id: c.id, parentId: c.parentId, createdAt: c.createdAt, deleted: c.deleted,
             body: c.deleted ? '' : c.body, images: c.deleted ? [] : c.images,
             author: authors.get(String(c.authorTg)),
+            likeCount: likes.count.get(c.id) ?? 0, liked: likes.mine.has(c.id),
           })),
       });
     }
 
+    // Поиск: по заголовку, тексту ветки и ответам в ней (без регистра).
+    const q = (request.nextUrl.searchParams.get('q') || '').trim().slice(0, 100);
+    let where: Record<string, unknown> = { deleted: false };
+    if (q) {
+      const inComments = await prisma.forumComment.findMany({
+        where: { deleted: false, body: { contains: q, mode: 'insensitive' } },
+        select: { postId: true }, take: 300,
+      });
+      where = {
+        deleted: false,
+        OR: [
+          { title: { contains: q, mode: 'insensitive' } },
+          { body: { contains: q, mode: 'insensitive' } },
+          { id: { in: [...new Set(inComments.map((c) => c.postId))] } },
+        ],
+      };
+    }
     const posts = await prisma.forumPost.findMany({
-      where: { deleted: false },
-      orderBy: [{ pinned: 'desc' }, { lastActivityAt: 'desc' }],
-      take: FEED_LIMIT,
+      where,
+      orderBy: q ? [{ lastActivityAt: 'desc' }] : [{ pinned: 'desc' }, { lastActivityAt: 'desc' }],
+      take: q ? 50 : FEED_LIMIT,
     });
 
     // Кто отвечал: до четырёх последних комментаторов на карточку.
@@ -86,13 +123,14 @@ export async function GET(request: NextRequest) {
       repliers.set(c.postId, list);
     }
 
-    const authors = await loadAuthors([
-      ...posts.map((p) => p.authorTg),
-      ...[...repliers.values()].flat(),
+    const [authors, likes, unread] = await Promise.all([
+      loadAuthors([...posts.map((p) => p.authorTg), ...[...repliers.values()].flat()]),
+      loadLikes(posts.map((p) => p.id), viewer.telegramId),
+      unreadCount(viewer.telegramId),
     ]);
 
     return NextResponse.json({
-      success: true, identified: true, allowed: true, me,
+      success: true, identified: true, allowed: true, me, unread,
       categories: CATEGORIES,
       posts: posts.map((p) => ({
         id: p.id, category: p.category, title: p.title,
@@ -102,6 +140,7 @@ export async function GET(request: NextRequest) {
         createdAt: p.createdAt, lastActivityAt: p.lastActivityAt,
         waiting: waiting(p, admins),
         author: authors.get(String(p.authorTg)),
+        likeCount: likes.count.get(p.id) ?? 0, liked: likes.mine.has(p.id),
         repliers: (repliers.get(p.id) ?? []).map((id) => authors.get(String(id))),
       })),
     });
@@ -167,6 +206,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
+    if (action === 'like') {
+      const res = await toggleLike({ kind: body.kind, id: String(body.id || ''), me, value: !!body.value });
+      if (!res.ok) return bad(res.error);
+      return NextResponse.json({ success: true, count: res.count, liked: res.liked });
+    }
+
     if (action === 'pin') {
       if (!viewer.isAdmin) return bad('Нельзя', 403);
       await prisma.forumPost.update({ where: { id: String(body.id) }, data: { pinned: !!body.value } });
@@ -185,6 +230,44 @@ export async function POST(request: NextRequest) {
     console.error('[forum] POST error:', error);
     return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
   }
+}
+
+const LEADERS_TOP = 30;
+
+/** Рейтинг: кто сколько написал за 30 дней и за всё время, без Саши. */
+async function leaders(meTg: number, admins: Set<string>) {
+  const since = new Date(Date.now() - 30 * 86400_000);
+  const [all, month] = await Promise.all([loadPoints(), loadPoints({ since })]);
+  const rank = (m: Map<string, number>) => [...m.entries()]
+    .filter(([id, n]) => !admins.has(id) && n > 0)
+    .sort((a, b) => b[1] - a[1]);
+  const allRanked = rank(all);
+  const monthRanked = rank(month);
+  const top = (list: [string, number][]) => list.slice(0, LEADERS_TOP);
+  const authors = await loadAuthors([...top(allRanked), ...top(monthRanked)].map(([id]) => BigInt(id)));
+  const rows = (list: [string, number][]) => top(list).map(([id, points], i) => ({
+    rank: i + 1, points, author: authors.get(id),
+  }));
+
+  const myId = String(meTg);
+  const myPoints = all.get(myId) ?? 0;
+  const idx = (list: [string, number][]) => {
+    const i = list.findIndex(([id]) => id === myId);
+    return i >= 0 ? i + 1 : null;
+  };
+  return {
+    levels: LEVELS,
+    all: rows(allRanked),
+    month: rows(monthRanked),
+    mine: admins.has(myId) ? null : {
+      points: myPoints,
+      monthPoints: month.get(myId) ?? 0,
+      level: levelOf(myPoints),
+      next: nextLevelAt(myPoints),
+      rankAll: idx(allRanked),
+      rankMonth: idx(monthRanked),
+    },
+  };
 }
 
 function bad(error: string, status = 400) {

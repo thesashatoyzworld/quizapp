@@ -1319,6 +1319,44 @@ model ForumImage {
   @@map("forum_image")
 }
 
+/** Лайк на ветку или комментарий. Очки рейтинга = лайки, которые получил автор (как в Skool). */
+model ForumLike {
+  targetId  String   @map("target_id")
+  userTg    BigInt   @map("user_tg")
+  /** post | comment */
+  kind      String
+  postId    String   @map("post_id")
+  authorTg  BigInt   @map("author_tg")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@id([targetId, userTg])
+  @@index([authorTg])
+  @@index([postId])
+  @@map("forum_like")
+}
+
+/**
+ * Уведомление сообщества. Живёт в кабинете (вкладка «Уведомления»), в бот
+ * уходит только первое непрочитанное, чтобы не спамить.
+ */
+model ForumNotification {
+  id        String    @id @default(uuid())
+  userTg    BigInt    @map("user_tg")
+  /** comment | reply | like */
+  kind      String
+  postId    String    @map("post_id")
+  commentId String?   @map("comment_id")
+  actorTg   BigInt    @map("actor_tg")
+  excerpt   String    @default("")
+  /** об этом уведомлении написали в бот */
+  pinged    Boolean   @default(false)
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([userTg, createdAt])
+  @@map("forum_notification")
+}
+
 // ═══════════════════════════════════════
 // РОЛИКИ КЛИЕНТОВ ЛИЧКИ: от ТЗ монтажёру до выложенного рилса
 // Таблицы созданы scripts/reels-create-tables.mjs (не prisma db push).
