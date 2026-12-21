@@ -10,6 +10,7 @@ import { recordAnthropicUsage } from '@/lib/costs/anthropic';
 import type { MapEntry } from '@/lib/kb/map';
 import { SYSTEM, buildUserPrompt } from './prompt';
 import { materialUrl, type RoadmapSource } from './source';
+import { PART_KEYS, isPartKey, type PartKey } from '@/content/materialy/parts';
 
 const MODEL = process.env.ROADMAP_MODEL || 'claude-opus-5';
 
@@ -34,6 +35,8 @@ export interface DraftTask {
   week: number;
   /** section/slug из оглавления либо null для работы руками */
   material: string;
+  /** часть метода 360: по ней раздел «Материалы» собирает вкладку «Мне нужно» */
+  part: string;
 }
 
 export interface Draft {
@@ -43,7 +46,7 @@ export interface Draft {
   clientIntro: string;
   level: { number: number; title: string; evidence: string };
   metrics: { key: string; label: string; startValue: string }[];
-  steps: { position: number; title: string; status: string; evidence: string }[];
+  steps: { position: number; title: string; status: string; evidence: string; part: string }[];
   tasks: DraftTask[];
   notes: { kind: string; body: string; source: string }[];
 }
@@ -91,12 +94,13 @@ const SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['position', 'title', 'status', 'evidence'],
+        required: ['position', 'title', 'status', 'evidence', 'part'],
         properties: {
           position: { type: 'integer', description: 'порядковый номер ступени, с единицы' },
           title: { type: 'string' },
           status: { type: 'string', enum: ['done', 'partial', 'blocked', 'todo'] },
           evidence: { type: 'string' },
+          part: { type: 'string', enum: PART_KEYS, description: 'часть метода 360, к которой относится ступень' },
         },
       },
     },
@@ -106,7 +110,7 @@ const SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['key', 'title', 'why', 'owner', 'week', 'material'],
+        required: ['key', 'title', 'why', 'owner', 'week', 'material', 'part'],
         properties: {
           key: { type: 'string', description: 'латиницей через дефис, уникальный: w1-kurs-00' },
           title: { type: 'string' },
@@ -117,6 +121,7 @@ const SCHEMA = {
             type: 'string',
             description: 'идентификатор из оглавления вида section/slug. Пустая строка, если задача не про материал',
           },
+          part: { type: 'string', enum: PART_KEYS, description: 'часть метода 360, к которой относится задача' },
         },
       },
     },
@@ -148,6 +153,7 @@ export interface RoadmapTask {
   status: 'todo';
   linkUrl?: string;
   linkLabel?: string;
+  part?: PartKey;
 }
 
 export interface RoadmapDraft {
@@ -156,7 +162,7 @@ export interface RoadmapDraft {
   periodGoal: string;
   clientIntro: string;
   metrics: { key: string; label: string; startValue: string; currentValue: string }[];
-  steps: { position: number; title: string; status: string; evidence: string }[];
+  steps: { position: number; title: string; status: string; evidence: string; part?: PartKey }[];
   tasks: RoadmapTask[];
   notes: { kind: string; body: string; source: string; happenedOn: string }[];
   /** что стоит глянуть глазами: пустой список значит, что придраться не к чему */
@@ -207,6 +213,7 @@ export function assemble(draft: Draft, source: RoadmapSource, startedAt: Date): 
       owner: t.owner === 'sasha' ? 'sasha' : 'client',
       dueOn: weeks[Math.min(Math.max(t.week, 1), 4) - 1],
       status: 'todo',
+      ...(isPartKey(t.part) ? { part: t.part } : {}),
     };
 
     if (t.material?.trim()) {
@@ -243,7 +250,7 @@ export function assemble(draft: Draft, source: RoadmapSource, startedAt: Date): 
     steps: draft.steps
       .slice()
       .sort((a, b) => a.position - b.position)
-      .map((s, i) => ({ ...s, position: i + 1 })),
+      .map((s, i) => ({ ...s, position: i + 1, part: isPartKey(s.part) ? s.part : undefined })),
     tasks,
     // Диагноз по шести уровням — первая заметка: с неё Саша начинает проверку.
     notes: [

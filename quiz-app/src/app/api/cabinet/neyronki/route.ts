@@ -3,6 +3,8 @@ import { getActiveAccessByTelegram } from '@/lib/access';
 import { verifySession, SESSION_COOKIE } from '@/lib/telegram-login';
 import { NEYRONKI, NEYRONKI_MIN_TIER, NEYRONKI_ROLE, findNeyronka, toCard } from '@/content/neyronki';
 
+import { demoKeyOk } from '@/lib/demo-key';
+
 export const runtime = 'nodejs';
 
 // Нейронки отдаём только с сервера и только тарифам 2-3: внутри записи экрана
@@ -45,8 +47,8 @@ export async function GET(request: NextRequest) {
   try {
     // Превью вёрстки при локальной разработке. На Vercel NODE_ENV=production,
     // так что в проде ветка мертва.
-    const devPreview = process.env.NODE_ENV !== 'production'
-      && request.nextUrl.searchParams.get('preview') === '1';
+    const devPreview = request.nextUrl.searchParams.get('preview') === '1'
+      && (process.env.NODE_ENV !== 'production' || demoKeyOk(request.nextUrl.searchParams.get('key')));
 
     let telegramId: number | null = null;
     const qId = request.nextUrl.searchParams.get('telegramId');

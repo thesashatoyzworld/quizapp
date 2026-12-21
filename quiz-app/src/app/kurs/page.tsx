@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { readMoment, withMoment, type Moment } from '@/lib/materialy/moment';
 import { waitForTelegramWebApp } from '@/lib/telegram-ready';
 import { trackSection, trackMaterial, trackVideo } from '@/lib/cabinet-track';
 
@@ -47,6 +48,9 @@ function KursInner() {
   const [state, setState] = useState<'load' | 'guest' | 'locked' | 'ok'>('load');
   const kbAutoOpen = useRef<string | null>(null);
   const kbOpened = useRef(false);
+  // ?t=&q= — кусок из «Материалов»; ?key= — демо-ключ превью (сервер проверяет).
+  const moment = useRef<Moment | null>(null);
+  const demoKey = useRef('');
   const [items, setItems] = useState<Card[]>([]);
   const [tgId, setTgId] = useState<number | null>(null);
   const [wm, setWm] = useState('');
@@ -63,6 +67,8 @@ function KursInner() {
     const prev = new URLSearchParams(window.location.search).get('preview') || '';
     // ?open=<slug> — переход из бота сразу в нужный материал.
     kbAutoOpen.current = new URLSearchParams(window.location.search).get('open');
+    moment.current = readMoment();
+    demoKey.current = new URLSearchParams(window.location.search).get('key') ?? '';
     setPreview(prev);
 
     let stop = false;
@@ -82,6 +88,7 @@ function KursInner() {
         const qs = new URLSearchParams();
         if (id) qs.set('telegramId', String(id));
         if (prev) qs.set('preview', prev);
+        if (demoKey.current) qs.set('key', demoKey.current);
         const res = await fetch(`/api/cabinet/kurs${qs.toString() ? `?${qs}` : ''}`);
         const data = await res.json();
         if (stop) return;
@@ -160,10 +167,16 @@ function KursInner() {
       const qs = new URLSearchParams({ slug: card.slug });
       if (tgId) qs.set('telegramId', String(tgId));
       if (preview) qs.set('preview', preview);
+      if (demoKey.current) qs.set('key', demoKey.current);
       if (wm) qs.set('wm', wm);
       const res = await fetch(`/api/cabinet/kurs?${qs}`);
       const data = await res.json();
-      if (data.html) setOpen({ title: card.title, html: data.html });
+      if (data.html) {
+        // Пришли на кусок из «Материалов»: плеер и конспект сразу на нём, один раз.
+        const m = card.slug === kbAutoOpen.current ? moment.current : null;
+        if (m) moment.current = null;
+        setOpen({ title: card.title, html: withMoment(data.html, m) });
+      }
     } catch { /* noop */ }
     setOpening(null);
   }

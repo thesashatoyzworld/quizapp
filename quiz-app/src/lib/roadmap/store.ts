@@ -78,6 +78,7 @@ export async function saveDraft(draft: RoadmapDraft, params: SaveParams): Promis
       title: s.title,
       status: s.status,
       evidence: s.evidence,
+      part: s.part ?? null,
     })),
   });
 
@@ -93,6 +94,7 @@ export async function saveDraft(draft: RoadmapDraft, params: SaveParams): Promis
       dueOn: new Date(t.dueOn),
       linkUrl: t.linkUrl || null,
       linkLabel: t.linkLabel || null,
+      part: t.part ?? null,
     })),
   });
 

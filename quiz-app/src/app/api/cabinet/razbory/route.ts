@@ -4,6 +4,8 @@ import { verifySession, SESSION_COOKIE } from '@/lib/telegram-login';
 import { RAZBORY, RAZBORY_MIN_TIER, RAZBORY_ROLE, findRazbor, toCard } from '@/content/razbory';
 import { playerSrc, videoBridge } from '@/lib/cabinet-video';
 
+import { demoKeyOk } from '@/lib/demo-key';
+
 export const runtime = 'nodejs';
 
 // Разборы отдаём только с сервера и только тарифам 2-3: содержимое
@@ -46,8 +48,8 @@ export async function GET(request: NextRequest) {
   try {
     // Превью вёрстки при локальной разработке. На Vercel NODE_ENV=production,
     // так что в проде ветка мертва.
-    const devPreview = process.env.NODE_ENV !== 'production'
-      && request.nextUrl.searchParams.get('preview') === '1';
+    const devPreview = request.nextUrl.searchParams.get('preview') === '1'
+      && (process.env.NODE_ENV !== 'production' || demoKeyOk(request.nextUrl.searchParams.get('key')));
 
     let telegramId: number | null = null;
     const qId = request.nextUrl.searchParams.get('telegramId');

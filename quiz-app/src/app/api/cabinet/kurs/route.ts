@@ -5,6 +5,8 @@ import { verifySession, SESSION_COOKIE } from '@/lib/telegram-login';
 import { LESSONS, KURS_MIN_TIER, KURS_ROLE, findLesson, toCard } from '@/content/kurs';
 import { playerSrc, videoBridge } from '@/lib/cabinet-video';
 
+import { demoKeyOk } from '@/lib/demo-key';
+
 export const runtime = 'nodejs';
 
 // Пройденные уроки лежат событиями в общей таблице events — отдельная таблица
@@ -143,7 +145,8 @@ export async function GET(request: NextRequest) {
     // Превью вёрстки при локальной разработке. На Vercel NODE_ENV=production,
     // так что в проде ветка мертва.
     const q = request.nextUrl.searchParams.get('preview');
-    const devPreview = process.env.NODE_ENV !== 'production' && q === '1';
+    const devPreview = q === '1'
+      && (process.env.NODE_ENV !== 'production' || demoKeyOk(request.nextUrl.searchParams.get('key')));
 
     const bypass = devPreview;
 
