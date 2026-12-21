@@ -47,6 +47,10 @@
     {
       "path": "/api/cron-zalety-watch",
       "schedule": "5 * * * *"
+    },
+    {
+      "path": "/api/cron-svodka",
+      "schedule": "30 3 * * *"
     }
   ]
 }
