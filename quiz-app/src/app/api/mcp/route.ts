@@ -16,6 +16,7 @@ import {
 import { SOURCES, SOURCE_LABEL } from '@/lib/studio/donory';
 import { LIB_BASES, type LibBase } from '@/lib/studio/library';
 import { guideMarkdown } from '@/lib/studio/guide';
+import { SOURCE_KINDS, getSource, nashiKaruseli, searchSources, type SourceKind } from '@/lib/studio/sources';
 import { guideToMarkdown } from '@/lib/studio/carousel-guide';
 import { uniqFeedback, uniqGetSettings, uniqGrant, uniqPaidList, uniqRefCredit, uniqReferralInfo, uniqReply, uniqRevoke, uniqSetFreePlan, uniqSetPlan, uniqStats, type UniqPlanPatch } from '@/lib/uniq/admin';
 import { canUseUniqTools } from '@/lib/uniq/admin-rules';
@@ -48,11 +49,11 @@ function safe<A>(fn: (args: A) => Promise<unknown>) {
 
 const CAROUSEL_FLOW = [
   'Собери карусель Саши. Начни с get_carousel_guide: прочитай гайд целиком и иди строго по нему, не по памяти.',
-  'Порядок: podbor_points (поинт из музея идей, get_point для цитат) → карточка (сохрани её комментарием к карточке карусели через add_comment) → use_point (поинт + заход + карусель) → слайды → подсушка → само-чек → готовый текст отдай Саше комментарием через add_comment. Его правки вноси буквально. После публикации attach_post.',
+  'Порядок (подробно в гайде, «Порядок работы»): мысль Саши, которую он доказывает своим опытом (podbor_points, get_point, первоисточник целиком через get_source) → угол (его история или картинка) → проверка повторов по главной мысли (nashi_karuseli) → гипотеза недели (раздел гайда «Неделя») → тело и слайды → обложка (донор дословно x30+ или своя) → слайд 2 → подсушка → само-чек → готовый текст Саше комментарием через add_comment. Его правки вноси буквально. После публикации attach_post.',
 ].join('\n');
 
 /** Server-level instructions: clients inject them, so Danya's AI gets the flow without a local skill. */
-const INSTRUCTIONS = 'Студия Саши: контент Instagram. Когда просят карусель, поинт или заход: сначала вызови get_carousel_guide целиком и иди строго по нему; поинты бери через podbor_points; связку поинт + заход фиксируй use_point; готовый текст отдай Саше комментарием через add_comment. Что залетает у других авторов (темы с весом по повторяемости на каруселях, рилсах, YouTube и Shorts): podbor_temy, get_tema; тему, взятую в карусель, фиксируй use_tema. Код самого банка доноров живёт в GitHub thesashatoyzworld/bank-donorov (инструкция CLAUDE.md там). Как пользоваться Студией в целом: get_onboarding.';
+const INSTRUCTIONS = 'Студия Саши: контент Instagram. Когда просят карусель, поинт или заход: сначала вызови get_carousel_guide целиком и иди строго по нему; поинты бери через podbor_points; связку поинт + заход фиксируй use_point; готовый текст отдай Саше комментарием через add_comment. Что залетает у других авторов (темы с весом по повторяемости на каруселях, рилсах, YouTube и Shorts): podbor_temy, get_tema; тему, взятую в карусель, фиксируй use_tema. Код самого банка доноров живёт в GitHub thesashatoyzworld/bank-donorov (инструкция CLAUDE.md там). Первоисточники целиком (воркшопы, уроки, посты канала): search_sources, get_source; наши карусели для проверки повторов: nashi_karuseli. Как пользоваться Студией в целом: get_onboarding.';
 
 /** Screens come back as direct links: the key in the URL lets the client open them without a cookie. */
 type ScreenUrl = (id: string, download?: boolean) => string;
@@ -183,6 +184,23 @@ function buildServer(actor: Actor, screenUrl: ScreenUrl) {
     if (actor !== 'sasha') throw new StudioError('править библиотеку может только Саша');
     return { ok: true, id: await saveLibraryEntry(actor, args, 'sasha-mcp') };
   }));
+
+  const sourceKind = z.enum(SOURCE_KINDS as [SourceKind, ...SourceKind[]]);
+
+  server.registerTool('search_sources', {
+    description: 'Первоисточники Саши целиком: urok (воркшопы и уроки курса, весь текст), tg (посты его Telegram-канала), karusel (наши вышедшие карусели). У цитаты из музея (get_point) поле «источник» вида «Урок: vorkshop-vashi-10-pokupateley»: это code, открой get_source. Поиск: все слова query должны встретиться. Возвращает code, название, дату, кусок текста вокруг совпадения.',
+    inputSchema: { query: z.string().optional(), kind: sourceKind.optional(), limit: z.number().int().min(1).max(50).optional() },
+  }, safe(async ({ query, kind: k, limit }: { query?: string; kind?: SourceKind; limit?: number }) => searchSources({ query, kind: k, limit })));
+
+  server.registerTool('get_source', {
+    description: 'Первоисточник целиком по code (из search_sources или из поля «источник» цитаты музея). Прочитай ЦЕЛИКОМ, прежде чем предлагать угол или спрашивать Сашу: механика, метод и пруф обычно лежат рядом с цитатой. Длинный текст приходит частями: вызови снова с offset = next_offset, пока next_offset не станет null.',
+    inputSchema: { code: z.string(), offset: z.number().int().min(0).optional() },
+  }, safe(async ({ code, offset }: { code: string; offset?: number }) => getSource(code.trim(), offset ?? 0)));
+
+  server.registerTool('nashi_karuseli', {
+    description: 'Все наши вышедшие карусели одной строкой: дата, обложка, главная мысль (mysl), залёт (zalet: просмотров вдвое больше обычного), x (просмотры к медиане 15 прошлых), svoim (реакция своих к соседним, 1 = обычно, от 1,4 = понравилась). Для проверки повторов: сравнивай ГЛАВНУЮ МЫСЛЬ новой карусели со всеми, а не обложки последних недель. query = слова в обложке или мысли.',
+    inputSchema: { query: z.string().optional(), limit: z.number().int().min(1).max(400).optional() },
+  }, safe(async ({ query, limit }: { query?: string; limit?: number }) => nashiKaruseli({ query, limit })));
 
   server.registerTool('get_carousel_guide', {
     description: '«Как пишем карусели»: порядок работы, карточка, железные правила, скелет, голос Саши, подсушка, само-чек, пруфы и образцы (залетевшие карусели Саши, эталон голоса и ритма, строки не копировать). ОБЯЗАТЕЛЬНО вызвать и прочитать ЦЕЛИКОМ до того, как писать любую карточку или любой слайд, и идти строго по нему, а не по памяти. Без slug вернёт все разделы; со slug один раздел.',
