@@ -62,11 +62,12 @@ export async function nashiKaruseli(opts: { query?: string; limit?: number }) {
     return words.every((w) => t.includes(w));
   });
   const limit = Math.max(1, Math.min(opts.limit ?? 300, 400));
+  // One compact line each: 200 carousels as objects were ~80k chars, too much for a small context.
+  const n = (v: unknown) => (typeof v === 'number' ? v.toFixed(2).replace(/0$/, '') : '—');
   return {
     total: hits.length,
-    karuseli: hits.slice(0, limit).map((r) => ({
-      date: day(r.date), oblozhka: r.title, mysl: r.meta.mysl ?? null,
-      zalet: r.meta.zalet ?? null, x: r.meta.x ?? null, svoim: r.meta.svoim ?? null, code: r.code,
-    })),
+    format: 'дата | обложка | главная мысль | x (залёт от 2) | своим (понравилась от 1,4) | code',
+    karuseli: hits.slice(0, limit).map((r) =>
+      `${day(r.date)} | ${r.title} | ${String(r.meta.mysl ?? '—')} | ${n(r.meta.x)}${r.meta.zalet ? ' залёт' : ''} | ${n(r.meta.svoim)} | ${r.code}`),
   };
 }

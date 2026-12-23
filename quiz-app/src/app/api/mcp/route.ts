@@ -198,14 +198,22 @@ function buildServer(actor: Actor, screenUrl: ScreenUrl) {
   }, safe(async ({ code, offset }: { code: string; offset?: number }) => getSource(code.trim(), offset ?? 0)));
 
   server.registerTool('nashi_karuseli', {
-    description: 'Все наши вышедшие карусели одной строкой: дата, обложка, главная мысль (mysl), залёт (zalet: просмотров вдвое больше обычного), x (просмотры к медиане 15 прошлых), svoim (реакция своих к соседним, 1 = обычно, от 1,4 = понравилась). Для проверки повторов: сравнивай ГЛАВНУЮ МЫСЛЬ новой карусели со всеми, а не обложки последних недель. query = слова в обложке или мысли.',
+    description: 'Все наши вышедшие карусели, каждая одной строкой «дата | обложка | мысль | x | своим» (без query вернутся все, около 200 строк). У каруселей после 15.12 мысли пока нет (—), смотри обложку. Поля: дата, обложка, главная мысль (mysl), залёт (zalet: просмотров вдвое больше обычного), x (просмотры к медиане 15 прошлых), svoim (реакция своих к соседним, 1 = обычно, от 1,4 = понравилась). Для проверки повторов: сравнивай ГЛАВНУЮ МЫСЛЬ новой карусели со всеми, а не обложки последних недель. query = слова в обложке или мысли.',
     inputSchema: { query: z.string().optional(), limit: z.number().int().min(1).max(400).optional() },
   }, safe(async ({ query, limit }: { query?: string; limit?: number }) => nashiKaruseli({ query, limit })));
 
   server.registerTool('get_carousel_guide', {
     description: '«Как пишем карусели»: порядок работы, карточка, железные правила, скелет, голос Саши, подсушка, само-чек, пруфы и образцы (залетевшие карусели Саши, эталон голоса и ритма, строки не копировать). ОБЯЗАТЕЛЬНО вызвать и прочитать ЦЕЛИКОМ до того, как писать любую карточку или любой слайд, и идти строго по нему, а не по памяти. Без slug вернёт все разделы; со slug один раздел.',
     inputSchema: { slug: z.string().optional() },
-  }, safe(async ({ slug }: { slug?: string }) => ({ markdown: guideToMarkdown(await listGuide(slug?.trim() || undefined)) })));
+  }, safe(async ({ slug }: { slug?: string }) => {
+    const one = slug?.trim();
+    const sections = await listGuide(one || undefined);
+    if (one) return { markdown: guideToMarkdown(sections) };
+    // Whole guide without the sample carousels: they are long (~45k) and only a reference; listed at the end.
+    const samples = sections.filter((x) => x.slug.startsWith('obrazec'));
+    const md = guideToMarkdown(sections.filter((x) => !x.slug.startsWith('obrazec')));
+    return { markdown: md + (samples.length ? `\n## Образцы (залетевшие карусели Саши, эталон голоса и ритма)\nОткрыть: get_carousel_guide со slug.\n${samples.map((x) => `- ${x.slug}: ${x.title}`).join('\n')}\n` : '') };
+  }));
 
   server.registerTool('update_guide', {
     description: 'Поправить раздел «Как пишем карусели» (slug из get_carousel_guide). body = весь новый текст раздела в markdown, не кусок: он заменит старый. note = коротко, что и почему поменял. Старая версия сохраняется в истории, Саша может вернуть. Править только когда человек прямо попросил.',
