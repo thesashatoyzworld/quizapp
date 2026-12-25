@@ -169,9 +169,12 @@ function PromptBlock({ p, niche, onTrack }: { p: Pick; niche: string; onTrack: T
 }
 
 // compact (02.12 Sasha): in the feed only the cover, numbers and the start of «Заход себе»; the full breakdown opens inside.
-function PickCard({ p, onOpen, onTrack, subTitle, onMore, niche }: { p: Pick; onOpen: (url: string) => void; onTrack: Track; subTitle?: string; onMore?: () => void; niche?: string }) {
+function PickCard({ p, onOpen, onTrack, subTitle, onMore, niche, place }: { p: Pick; onOpen: (url: string) => void; onTrack: Track; subTitle?: string; onMore?: () => void; niche?: string; place?: number }) {
   const ref = useRef<HTMLElement>(null);
   // One card_view per card and session: shows how far down people actually scroll.
+  // 25.12: p.pos is the number in the bank, and for a person with a sub the cards are re-ranked
+  // (their sub first), so the first card can be №7. meta.i is the place in the person's own
+  // carousel: only it answers «сколько людей дошли до второй и третьей карточки».
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
@@ -179,11 +182,11 @@ function PickCard({ p, onOpen, onTrack, subTitle, onMore, niche }: { p: Pick; on
       if (!es.some((e) => e.isIntersecting)) return;
       io.disconnect();
       try { const k = `zl:seen:${p.code}`; if (sessionStorage.getItem(k)) return; sessionStorage.setItem(k, '1'); } catch { /* count anyway */ }
-      onTrack('card_view', { pos: p.pos, code: p.code });
+      onTrack('card_view', place ? { pos: p.pos, code: p.code, i: place } : { pos: p.pos, code: p.code });
     }, { threshold: 0.5 });
     io.observe(el);
     return () => io.disconnect();
-  }, [p.code, p.pos, onTrack]);
+  }, [p.code, p.pos, place, onTrack]);
   const open = (where: string) => { haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'light'); onTrack('reel_open', { pos: p.pos, code: p.code, where }); onOpen(p.url); };
   return (
     <article className="zl-pick" ref={ref}>
@@ -826,7 +829,7 @@ function ZaletyInner() {
             <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
             <PickCarousel count={data.picks.length} onTrack={track}>
-              {data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined}
+              {data.picks.map((p, i) => <PickCard key={p.code} p={p} place={i + 1} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined}
                 onMore={() => { haptic(tgRef.current, 'light'); track('pick_open', { pos: p.pos, code: p.code }); feedY.current = window.scrollY; setPickCode(p.code); setView('pick'); window.scrollTo({ top: 0 }); }} />)}
             </PickCarousel>
           )}

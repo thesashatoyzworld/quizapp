@@ -61,8 +61,11 @@ export async function weekStats(days = 7) {
     FROM events WHERE type = 'zalety_ev' AND metadata->>'ev' IN ('cta_view', 'cta_click')
       AND created_at > NOW() - (${days}::int * interval '1 day')
     GROUP BY 1 ORDER BY 1`;
+  // 25.12: place in the person's own carousel (meta.i), not the number in the bank (meta.pos):
+  // with a sub the cards are re-ranked, so by pos the funnel came out broken (22.12: 94 people saw
+  // a card, pos1 only 60, and pos3 50 was above pos2 42). Old events have no i: they fall back to pos.
   const depth = await prisma.$queryRaw<{ pos: number; n: bigint }[]>`
-    SELECT (metadata->>'pos')::int AS pos, COUNT(DISTINCT telegram_id)::bigint AS n FROM events
+    SELECT COALESCE((metadata->>'i')::int, (metadata->>'pos')::int) AS pos, COUNT(DISTINCT telegram_id)::bigint AS n FROM events
     WHERE type = 'zalety_ev' AND metadata->>'ev' = 'card_view' AND created_at > NOW() - (${days}::int * interval '1 day')
     GROUP BY 1 ORDER BY 1`;
   const opensBySrc = await prisma.$queryRaw<{ src: string; n: bigint }[]>`
