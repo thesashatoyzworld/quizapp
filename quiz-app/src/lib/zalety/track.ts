@@ -9,7 +9,7 @@ export const UI_EVENTS = [
   'open',          // page opened with a niche (meta.src: pn = Monday message, ref, …)
   'picker',        // niche picker shown (meta.first)
   'niche_blocked', // tried to change the niche before nextChange
-  'card_view',     // a reel card scrolled into view (meta.pos, code)
+  'card_view',     // a reel card scrolled into view (meta.i: place in the person's carousel, pos: number in the bank, code)
   'card_next',     // «Следующий залёт →» under the card (meta.to: which card of the week it moves to)
   'pick_open',     // «Разбор →» / the cover in the feed: the full breakdown opened (meta.pos, code)
   'speech_open',   // «Текст ролика» unfolded (meta.code)
