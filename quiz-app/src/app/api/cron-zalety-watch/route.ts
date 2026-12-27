@@ -9,6 +9,8 @@ import { sendBotMessage } from '@/lib/telegram';
 import { prisma } from '@/lib/prisma';
 import { latestWeek } from '@/lib/zalety/store';
 import { weekStats } from '@/lib/zalety/stats';
+import { agentWeek } from '@/lib/zalety-agent/journal';
+
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -81,6 +83,8 @@ export async function GET(request: NextRequest) {
       `Ошибок: ${s.errors}`,
       s.topNiches.length ? `Ниши: ${s.topNiches.map((n) => `${n.title} ${n.n}`).join(', ')}` : '',
       s.custom.length ? `«Моей нет»: ${s.custom.map(esc).join('; ')}` : '',
+      '',
+      await agentWeek(esc).catch(() => '🤖 Журнал агента не прочитался'),
       '',
       'Подробно: world.thesashatoyz.com/admin/zalety',
     ].filter((x) => x !== '').join('\n');

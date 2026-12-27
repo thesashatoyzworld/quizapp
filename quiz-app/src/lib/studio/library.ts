@@ -16,6 +16,14 @@ export interface LibQuote {
   source?: string | null;
 }
 
+/** A screenshot attached to an entry; the image itself is /api/studio/screen/<id>. */
+export interface LibScreen {
+  id: string;
+  name: string;
+  width: number | null;
+  height: number | null;
+}
+
 export interface LibraryEntry {
   id: string;
   base: LibBase;
@@ -34,6 +42,7 @@ export interface LibraryEntry {
   sort: number;
   updatedBy: string;
   updatedAt: string;
+  screens?: LibScreen[];
 }
 
 export interface LibFilter {

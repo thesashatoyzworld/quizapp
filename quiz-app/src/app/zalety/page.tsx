@@ -9,6 +9,7 @@ import OpenInBrowser from '@/components/OpenInBrowser';
 // which hook to take. Data: /api/cabinet/zalety (picks come from the bank of donors).
 
 const BOT_URL = 'https://t.me/testtoyzbot';
+// 17.12: the agent's fence was tested with this line (za/fence-test).
 // Microsoft Clarity is loaded for the whole site (components/ClarityTag); this page only adds tags.
 type ClarityFn = (...args: unknown[]) => void;
 
@@ -20,7 +21,7 @@ const ALL_SUBS = 'all';
 type Offer = 'potok' | '360';
 type Ref = { link: string; invited: number; credited: number };
 type Data = {
-  niches: Niche[]; choice: { niche: string | null; sub: string | null; custom: string | null; nextChange: string | null } | null;
+  niches: Niche[]; choice: { niche: string | null; sub: string | null; custom: string | null; nextChange: string | null; notify?: boolean } | null;
   view: string | null; week: string | null; weeks: string[]; picks: Pick[];
   more: number; paid: boolean; unlocked?: boolean; all: boolean; bonus?: number; base?: number; member: boolean; channel: string | null; ref: Ref | null; offer: Offer | null;
 };
@@ -168,9 +169,12 @@ function PromptBlock({ p, niche, onTrack }: { p: Pick; niche: string; onTrack: T
 }
 
 // compact (02.12 Sasha): in the feed only the cover, numbers and the start of «Заход себе»; the full breakdown opens inside.
-function PickCard({ p, onOpen, onTrack, subTitle, onMore, niche }: { p: Pick; onOpen: (url: string) => void; onTrack: Track; subTitle?: string; onMore?: () => void; niche?: string }) {
+function PickCard({ p, onOpen, onTrack, subTitle, onMore, niche, place }: { p: Pick; onOpen: (url: string) => void; onTrack: Track; subTitle?: string; onMore?: () => void; niche?: string; place?: number }) {
   const ref = useRef<HTMLElement>(null);
   // One card_view per card and session: shows how far down people actually scroll.
+  // 25.12: p.pos is the number in the bank, and for a person with a sub the cards are re-ranked
+  // (their sub first), so the first card can be №7. meta.i is the place in the person's own
+  // carousel: only it answers «сколько людей дошли до второй и третьей карточки».
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
@@ -178,11 +182,11 @@ function PickCard({ p, onOpen, onTrack, subTitle, onMore, niche }: { p: Pick; on
       if (!es.some((e) => e.isIntersecting)) return;
       io.disconnect();
       try { const k = `zl:seen:${p.code}`; if (sessionStorage.getItem(k)) return; sessionStorage.setItem(k, '1'); } catch { /* count anyway */ }
-      onTrack('card_view', { pos: p.pos, code: p.code });
+      onTrack('card_view', place ? { pos: p.pos, code: p.code, i: place } : { pos: p.pos, code: p.code });
     }, { threshold: 0.5 });
     io.observe(el);
     return () => io.disconnect();
-  }, [p.code, p.pos, onTrack]);
+  }, [p.code, p.pos, place, onTrack]);
   const open = (where: string) => { haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'light'); onTrack('reel_open', { pos: p.pos, code: p.code, where }); onOpen(p.url); };
   return (
     <article className="zl-pick" ref={ref}>
@@ -295,7 +299,9 @@ function LockedCard({ more, onOpen }: { more: number; onOpen: () => void }) {
 
 // 02.12 Sasha: reel cards swipe sideways, so what comes after them (subscribe, referral, «скоро») is one
 // screen away instead of three. Scroll-snap, the next card peeks out; dots + «N из M» under the row.
-function PickCarousel({ children, count }: { children: React.ReactNode; count: number }) {
+// 17.12: the dots were the only hint that the week has more than one hit, and people scroll down, not
+// sideways: «N из M» next to them and a full-width «Следующий залёт →» right under the card.
+function PickCarousel({ children, count, onTrack }: { children: React.ReactNode; count: number; onTrack: Track }) {
   const row = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
   const onScroll = () => {
@@ -315,8 +321,16 @@ function PickCarousel({ children, count }: { children: React.ReactNode; count: n
         <div className="zl-dots">{Array.from({ length: count }, (_, i) => (
           <button key={i} type="button" aria-label={`Залёт ${i + 1}`} className={i === at ? 'zl-dot zl-dot-on' : 'zl-dot'} onClick={() => go(i)} />
         ))}</div>
+        <span className="zl-car-of">{at + 1} из {count}</span>
       </div>
       <div className="zl-car-row" ref={row} onScroll={onScroll}>{children}</div>
+      {at < count - 1 && (
+        <button type="button" className="zl-car-next" onClick={() => {
+          haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'light');
+          onTrack('card_next', { to: at + 2 });
+          go(at + 1);
+        }}>Следующий залёт →</button>
+      )}
     </div>
   );
 }
@@ -580,7 +594,7 @@ function ZaletyInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function save(body: { niche?: string; sub?: string; custom?: string }) {
+  async function save(body: { niche?: string; sub?: string; custom?: string; notify?: boolean }) {
     setBusy(true); setMsg(null);
     try {
       const res = await fetch(`/api/cabinet/zalety${qs()}`, { method: 'POST', headers: headers(), credentials: 'same-origin', body: JSON.stringify(body) });
@@ -814,10 +828,19 @@ function ZaletyInner() {
           {data.picks.length === 0 ? (
             <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
-            <PickCarousel count={data.picks.length}>
-              {data.picks.map((p) => <PickCard key={p.code} p={p} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined}
+            <PickCarousel count={data.picks.length} onTrack={track}>
+              {data.picks.map((p, i) => <PickCard key={p.code} p={p} place={i + 1} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined}
                 onMore={() => { haptic(tgRef.current, 'light'); track('pick_open', { pos: p.pos, code: p.code }); feedY.current = window.scrollY; setPickCode(p.code); setView('pick'); window.scrollTo({ top: 0 }); }} />)}
             </PickCarousel>
+          )}
+          {data.choice && (
+            <div className="zl-week">
+              <span>{data.choice.notify === false ? 'Уведомления в бот выключены' : 'Новые пришлю в бот в понедельник'}</span>
+              <button type="button" className="zl-link" disabled={busy}
+                onClick={() => void save({ notify: data.choice?.notify === false })}>
+                {data.choice.notify === false ? 'включить' : 'отписаться'}
+              </button>
+            </div>
           )}
           {!data.member && data.more > 0 && (
             <SubCard more={data.more} open={Math.min(data.more, (data.base ?? 3) - data.picks.length)} onSubscribe={() => {
@@ -1014,6 +1037,13 @@ function ZaletyInner() {
         .zl-car-row > .zl-pick .zl-open { margin-top: auto; }
         .zl-car-row > .zl-pick .zl-zahod { margin-bottom: 14px; }
         .zl-car-nav { display: flex; align-items: center; justify-content: space-between; padding: 0 16px 2px; font-size: 14px; color: var(--zl-muted); }
+        .zl-car-of { font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+        .zl-car-next {
+          display: flex; align-items: center; justify-content: center; width: calc(100% - 32px); margin: 10px 16px 0;
+          min-height: 48px; border-radius: 12px; cursor: pointer; background: var(--zl-accent-soft);
+          border: 1px solid var(--zl-accent); color: var(--zl-accent);
+          font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 15px; touch-action: manipulation;
+        }
         .zl-dots { display: flex; }
         .zl-dot { width: 22px; height: 44px; padding: 0; border: none; background: none; cursor: pointer; position: relative; touch-action: manipulation; }
         .zl-dot::after { content: ''; position: absolute; left: 7px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--zl-line); }

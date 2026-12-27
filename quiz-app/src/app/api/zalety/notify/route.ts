@@ -6,7 +6,7 @@
 
 import { actorForKey, keyFromRequest } from '@/lib/studio/keys';
 import { sendBotMessage } from '@/lib/telegram';
-import { latestWeek, markNotified, toNotify } from '@/lib/zalety/store';
+import { latestWeek, markNotified, toNotify, ZALETY_CB_OFF } from '@/lib/zalety/store';
 import { logZ } from '@/lib/zalety/track';
 
 export const runtime = 'nodejs';
@@ -41,7 +41,10 @@ export async function POST(request: Request) {
     const r = await sendBotMessage(
       Number(p.telegram_id),
       notifyText(p.title),
-      { inline_keyboard: [[{ text: 'Открыть залёты', web_app: { url: `${CABINET}/zalety?src=pn` } }]] },
+      { inline_keyboard: [
+        [{ text: 'Открыть залёты', web_app: { url: `${CABINET}/zalety?src=pn` } }],
+        [{ text: 'Отписаться от рассылки', callback_data: ZALETY_CB_OFF }],
+      ] },
       null,
     );
     // Blocked bot or a dead chat: mark too, or every call would retry them forever.

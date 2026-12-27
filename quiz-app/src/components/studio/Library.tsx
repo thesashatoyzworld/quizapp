@@ -5,7 +5,7 @@
 // after Sasha opens the library to him.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FLAG_LABEL, LIB_BASES, LIB_BASE_LABEL, filterLibrary, type LibBase, type LibraryEntry } from '@/lib/studio/library';
+import { FLAG_LABEL, LIB_BASES, LIB_BASE_LABEL, filterLibrary, type LibBase, type LibScreen, type LibraryEntry } from '@/lib/studio/library';
 import Sheet from './Sheet';
 import Md from './Md';
 import s from './studio.module.css';
@@ -180,11 +180,36 @@ function LibCard({ entry, onOpen }: { entry: LibraryEntry; onOpen: () => void })
         <GradeChip grade={entry.grade} />
         {flags.map((x) => <span key={x} className={s.flag}>{FLAG_LABEL[x]}</span>)}
         {entry.visibility === 'sasha' && <span className={`${s.flag} ${s.flagPrivate}`}>только Саше</span>}
+        {entry.screens && entry.screens.length > 0 && <span className={s.flag}>скрины · {entry.screens.length}</span>}
         {entry.warnings && !entry.flags.includes('voice') && <span className={`${s.flag} ${s.flagWarn}`}>есть оговорки</span>}
       </span>
       <span className={s.libTitle}>{entry.title}</span>
       <span className={s.libQuote}>{entry.quote ? (entry.quote.startsWith('«') ? entry.quote : `«${entry.quote}»`) : entry.group}</span>
     </button>
+  );
+}
+
+// ─── screens ───
+
+const screenSrc = (id: string, download = false) => `/api/studio/screen/${id}${download ? '?dl=1' : ''}`;
+
+/** Screenshots of a story/proof: open full size, download one by one. */
+function Screens({ screens }: { screens: LibScreen[] }) {
+  return (
+    <>
+      <h3 className={s.blockHead}>Скрины · {screens.length}</h3>
+      <ul className={s.screens}>
+        {screens.map((x) => (
+          <li key={x.id} className={s.screen}>
+            <a href={screenSrc(x.id)} target="_blank" rel="noreferrer" title={x.name}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={screenSrc(x.id)} alt={x.name} loading="lazy" width={x.width ?? undefined} height={x.height ?? undefined} />
+            </a>
+            <a className={s.screenDl} href={screenSrc(x.id, true)} download={x.name}>Скачать</a>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -234,6 +259,7 @@ function LibDrawer({ entry, base, isSasha, save, onClose, onCreated }: {
           {entry.warnings && entry.warnings === entry.body
             ? <div className={s.warnBox} role="note"><Md text={entry.body} /></div>
             : <Md text={entry.body} />}
+          {entry.screens && entry.screens.length > 0 && <Screens screens={entry.screens} />}
           {entry.source && <><h3 className={s.blockHead}>Источник</h3><p className={s.text}>{entry.source}</p></>}
           {entry.usedIn && <><h3 className={s.blockHead}>Где уже было</h3><p className={s.text}>{entry.usedIn}</p></>}
           <p className={s.muted}>{entry.updatedBy === 'import' ? 'из импорта' : `правил ${entry.updatedBy}`}</p>

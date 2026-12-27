@@ -6,7 +6,7 @@ import type { Prisma } from '@/generated/prisma/client';
 import { getAdminSession } from '@/lib/admin-auth';
 import { cookies } from 'next/headers';
 import { STUDIO_COOKIE, verifyStudioSession } from './keys';
-import { LIB_BASES, danyaContext, filterLibrary, forDanya, type LibBase, type LibFilter, type LibraryEntry } from './library';
+import { LIB_BASES, danyaContext, filterLibrary, forDanya, type LibBase, type LibFilter, type LibraryEntry, type LibScreen } from './library';
 import {
   KINDS, STAGES, localDate, pickSnapshot, shortcodeOf,
   type Actor, type Board, type CommentView, type ItemView, type Kind, type RuleView, type Snapshot, type Stage,
@@ -269,11 +269,40 @@ function libView(r: LibRow): LibraryEntry {
   };
 }
 
+// Screenshots of «Истории и пруфы» (studio_screens, uploaded by scripts/studio-upload-screens.mjs).
+type ScreenMeta = { id: string; entryId: string; name: string; width: number | null; height: number | null };
+
+async function screensByEntry(): Promise<Map<string, LibScreen[]>> {
+  const rows = await prisma.$queryRaw<ScreenMeta[]>`
+    SELECT id, entry_id AS "entryId", name, width, height FROM studio_screens ORDER BY entry_id, sort`
+    .catch(() => [] as ScreenMeta[]); // table not created yet
+  const out = new Map<string, LibScreen[]>();
+  for (const r of rows) {
+    if (!out.has(r.entryId)) out.set(r.entryId, []);
+    out.get(r.entryId)!.push({ id: r.id, name: r.name, width: r.width, height: r.height });
+  }
+  return out;
+}
+
+/** One screenshot, if this person may see its entry (Danya: library open, entry not «только Саше»). */
+export async function getScreen(actor: Actor, id: string): Promise<{ name: string; mime: string; data: Uint8Array } | null> {
+  if (!/^[0-9a-f]{20}$/.test(id)) return null;
+  const [row] = await prisma.$queryRaw<{ name: string; mime: string; data: Uint8Array; visibility: string }[]>`
+    SELECT s.name, s.mime, s.data, l.visibility FROM studio_screens s JOIN studio_library l ON l.id = s.entry_id WHERE s.id = ${id}`;
+  if (!row) return null;
+  if (actor !== 'sasha' && (row.visibility !== 'all' || !(await libraryOpenToDanya()))) return null;
+  return { name: row.name, mime: row.mime, data: row.data };
+}
+
 /** Everything for Sasha; Danya gets the redacted view, or nothing while the library is closed. */
 export async function listLibrary(actor: Actor): Promise<{ open: boolean; entries: LibraryEntry[] }> {
   const open = await libraryOpenToDanya();
   if (actor !== 'sasha' && !open) return { open, entries: [] };
-  const rows = (await prisma.studioLibrary.findMany({ orderBy: [{ base: 'asc' }, { sort: 'asc' }] })).map(libView);
+  const [libRows, screens] = await Promise.all([
+    prisma.studioLibrary.findMany({ orderBy: [{ base: 'asc' }, { sort: 'asc' }] }),
+    screensByEntry(),
+  ]);
+  const rows = libRows.map(libView).map((e) => (screens.has(e.id) ? { ...e, screens: screens.get(e.id) } : e));
   if (actor === 'sasha') return { open, entries: rows };
   const ctx = danyaContext(rows);
   return { open, entries: rows.map((e) => forDanya(e, ctx)).filter((e): e is LibraryEntry => !!e) };

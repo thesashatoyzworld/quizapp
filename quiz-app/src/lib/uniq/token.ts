@@ -9,12 +9,14 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 export const UNIQ_TOKEN_TTL_S = 2 * 60 * 60;
 
 // plan: limits the VPS enforces, w videos per rolling 7 days (0 = unlimited) and v versions per video.
-export type UniqPayload = { uid: string; name?: string; plan?: { w: number; v: number }; exp: number };
+// d videos per rolling 24 h (absent = no daily cap), p = 1 priority queue. adm = 1 only on MCP admin tokens.
+export type UniqTokenPlan = { w: number; v: number; d?: number; p?: 1 };
+export type UniqPayload = { uid: string; name?: string; plan?: UniqTokenPlan; adm?: 1; exp: number };
 
 const b64u = (buf: Buffer | string) => Buffer.from(buf).toString('base64url');
 
 export function signUniqToken(
-  user: { uid: string | number; name?: string; plan?: { w: number; v: number } },
+  user: { uid: string | number; name?: string; plan?: UniqTokenPlan },
   secret: string,
   nowS: number = Math.floor(Date.now() / 1000),
 ): string {
@@ -23,6 +25,13 @@ export function signUniqToken(
   if (user.name) payload.name = user.name;
   if (user.plan) payload.plan = user.plan;
   const p = b64u(JSON.stringify(payload));
+  return `${p}.${b64u(createHmac('sha256', secret).update(p).digest())}`;
+}
+
+/** Short-lived admin token for the VPS admin API (GET /api/admin/stats): {uid:"mcp", adm:1, exp}. */
+export function signUniqAdminToken(secret: string, nowS: number = Math.floor(Date.now() / 1000), ttlS = 300): string {
+  if (!secret) throw new Error('UNIQ_SECRET is not set');
+  const p = b64u(JSON.stringify({ uid: 'mcp', adm: 1, exp: nowS + ttlS }));
   return `${p}.${b64u(createHmac('sha256', secret).update(p).digest())}`;
 }
 

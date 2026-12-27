@@ -33,7 +33,7 @@ export type Pick = {
   /** From another sub of the niche: shown after the person's own sub ran out. */
   near?: boolean;
 };
-export type Choice = { niche: string | null; sub: string | null; custom: string | null; nextChange: string | null };
+export type Choice = { niche: string | null; sub: string | null; custom: string | null; nextChange: string | null; notify: boolean };
 
 /** Without a tariff the niche can change once in this many days, or the free top-3 of every niche is a click away. */
 export const NICHE_LOCK_DAYS = 30;
@@ -43,6 +43,9 @@ const CODE = /^[A-Za-z0-9_-]{5,40}$/;
 const WEEK = /^\d{4}-\d{2}-\d{2}$/;
 export const MAX_PICKS = 40;   // every on-topic reel of the week (all subs); the free view shows FREE_PICKS
 export const FREE_PICKS = 3;
+/** Callback data of the buttons under the Monday message (telegram-webhook). */
+export const ZALETY_CB_OFF = 'zl_off';
+export const ZALETY_CB_ON = 'zl_on';
 const MAX_COVER = 400_000;
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -160,11 +163,11 @@ export async function weeksFor(niche: string, limit = 12): Promise<string[]> {
 }
 
 export async function getChoice(telegramId: number): Promise<Choice | null> {
-  const r = await prisma.$queryRaw<{ niche: string | null; sub: string | null; custom: string | null; niche_at: Date | null }[]>`
-    SELECT niche, sub, custom, niche_at FROM zalety_choice WHERE telegram_id = ${BigInt(telegramId)}`;
+  const r = await prisma.$queryRaw<{ niche: string | null; sub: string | null; custom: string | null; niche_at: Date | null; notify_off_at: Date | null }[]>`
+    SELECT niche, sub, custom, niche_at, notify_off_at FROM zalety_choice WHERE telegram_id = ${BigInt(telegramId)}`;
   if (!r[0]) return null;
   const next = r[0].niche && r[0].niche_at ? new Date(r[0].niche_at.getTime() + NICHE_LOCK_DAYS * 86400e3) : null;
-  return { niche: r[0].niche, sub: r[0].sub, custom: r[0].custom, nextChange: next && next > new Date() ? next.toISOString().slice(0, 10) : null };
+  return { niche: r[0].niche, sub: r[0].sub, custom: r[0].custom, nextChange: next && next > new Date() ? next.toISOString().slice(0, 10) : null, notify: !r[0].notify_off_at };
 }
 
 /** Counts an open of the page (people who stop opening are the signal the feed is not useful). */
@@ -213,9 +216,16 @@ export async function coverJpeg(code: string): Promise<Buffer | null> {
 export async function toNotify(week: string, limit: number) {
   return prisma.$queryRaw<{ telegram_id: bigint; niche: string; title: string }[]>`
     SELECT c.telegram_id, c.niche, n.title FROM zalety_choice c JOIN zalety_niches n ON n.id = c.niche
-    WHERE c.niche IS NOT NULL AND (c.notified_week IS NULL OR c.notified_week < ${week})
+    WHERE c.niche IS NOT NULL AND c.notify_off_at IS NULL AND (c.notified_week IS NULL OR c.notified_week < ${week})
       AND EXISTS (SELECT 1 FROM zalety_picks p WHERE p.week = ${week} AND p.niche = c.niche)
     ORDER BY c.telegram_id LIMIT ${limit}`;
+}
+
+/** 09.12 Sasha: people can unsubscribe from the Monday message; the hits stay open in /zalety. */
+export async function setZaletyNotify(telegramId: number, on: boolean) {
+  await prisma.$executeRaw`
+    INSERT INTO zalety_choice (telegram_id, notify_off_at) VALUES (${BigInt(telegramId)}, ${on ? null : new Date()})
+    ON CONFLICT (telegram_id) DO UPDATE SET notify_off_at = EXCLUDED.notify_off_at, updated_at = NOW()`;
 }
 
 export async function markNotified(telegramId: bigint, week: string) {

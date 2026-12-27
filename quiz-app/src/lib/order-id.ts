@@ -8,6 +8,7 @@ export function tgFromOrderId(orderId: string): number | null {
   else if (orderId.startsWith('uroven_')) raw = parts[2] || ''; // uroven_<tier>_<tg>
   else if (orderId.startsWith('potok_sprosa_')) raw = parts[2] || ''; // potok_sprosa_<tg>
   else if (orderId.startsWith('mkdengi_')) raw = parts[1] || ''; // mkdengi_<tg>
+  else if (orderId.startsWith('uniq_')) raw = parts[2] || ''; // uniq_<тариф>_<tg>_<хвост>, «Безлимит» уникализатора
   if (!/^\d+$/.test(raw)) return null;
   const tg = parseInt(raw, 10);
   return tg > 1000 ? tg : null;

@@ -149,9 +149,11 @@ export async function buildSource(intakeId: string): Promise<RoadmapSource> {
   });
 
   // Добивающие вопросы Саши после сбора анкеты лежат под шагом -1.
-  const extra = intake.answers.filter((a) => a.step === -1);
+  // Сам вопрос лежит и в строке ответа, строки-вопросы без ответа не нужны.
+  // Уточнения брони 360 задаёт нейронка после интервью, тоже здесь.
+  const extra = intake.answers.filter((a) => a.step === -1 && a.kind !== 'question');
   for (const a of extra) {
-    parts.push(`## добивающий вопрос Саши\n\n> ${a.extraQuestion || ''}\n\n${answerText([a])}`);
+    parts.push(`## уточняющий вопрос\n\n> ${a.extraQuestion || ''}\n\n${answerText([a])}`);
   }
 
   const telegramId = intake.telegramId ? Number(intake.telegramId) : null;

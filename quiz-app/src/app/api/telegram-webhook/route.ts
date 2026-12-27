@@ -12,7 +12,8 @@ import { STATUS_LABEL, type LeadStatus } from '@/content/lead-status';
 import { prisma } from '@/lib/prisma';
 import { parseWaitlistStart, WAITLIST_CONFIRM_TEXT } from '@/lib/waitlist-bot';
 import { parseRefParam, rememberReferral } from '@/lib/uniq/referral';
-import { parseZaletyRef, rememberZaletyReferral } from '@/lib/zalety/store';
+import { parseZaletyRef, rememberZaletyReferral, setZaletyNotify, ZALETY_CB_OFF, ZALETY_CB_ON } from '@/lib/zalety/store';
+import { logZ } from '@/lib/zalety/track';
 import { catchForumReply } from '@/lib/forum';
 import { getLeadMagnet, type LeadMagnet } from '@/lib/leadmagnets';
 import { CATALOG, getProductBySlug } from '@/lib/catalog';
@@ -56,8 +57,8 @@ import { claimProposal, runClaimedProposal, retryKeyboard } from '@/lib/roadmap/
 import { scheduleRoadmapBuild } from '@/lib/qstash';
 import { INTAKE_TEXTS } from '@/content/intake-tarif3';
 import { trackContent } from '@/content/intake-tracks';
-import { BRON_CB_OFF, optOut, chainOnJoin, sendChainStep, seatOf, hasBron, bronStat, payUrl, runBronCron } from '@/lib/bron360';
-import { CHAIN, OPT_OUT_REPLY, ALREADY_TEXT, FULL_TEXT } from '@/content/bron360';
+import { BRON_CB_OFF, inBronChain, forwardBronReply, optOut, chainOnJoin, sendChainStep, sendColdStep, reelStart, seatOf, hasBron, bronStat, payUrl, offerUrl, runBronCron } from '@/lib/bron360';
+import { CHAIN, COLD_CHAIN, OPT_OUT_REPLY, ALREADY_TEXT, FULL_TEXT, BRON_POST_TEXT } from '@/content/bron360';
 
 // Держим функцию открытой дольше дефолтных 10с: kazino-флоу ждёт ~7с между
 // сообщением про канал и статьёй. 60с нужны анкете: расшифровка голосового
@@ -442,6 +443,26 @@ export async function POST(request: NextRequest) {
         await answerCallbackQuery(cb.id);
         await optOut(cb.from.id);
         await sendBotMessage(cb.message.chat.id, OPT_OUT_REPLY, undefined, null);
+        return NextResponse.json({ ok: true });
+      }
+
+      // Залёты ниши: «Отписаться от рассылки» под понедельничным сообщением и «Вернуть» под ответом.
+      if ((data === ZALETY_CB_OFF || data === ZALETY_CB_ON) && cb.message) {
+        const on = data === ZALETY_CB_ON;
+        await setZaletyNotify(cb.from.id, on);
+        await logZ(cb.from.id, on ? 'notify_on' : 'notify_off', { where: 'bot' });
+        await answerCallbackQuery(cb.id, on ? 'Вернул' : 'Отписал');
+        await sendBotMessage(
+          cb.message.chat.id,
+          on
+            ? 'Вернул: по понедельникам снова пришлю залёты твоей ниши.'
+            : 'Больше не пишу про залёты. Они остаются в приложении, новые по понедельникам.',
+          { inline_keyboard: [
+            [{ text: 'Открыть залёты', web_app: { url: 'https://world.thesashatoyz.com/zalety' } }],
+            ...(on ? [] : [[{ text: 'Вернуть уведомления', callback_data: ZALETY_CB_ON }]]),
+          ] },
+          null,
+        );
         return NextResponse.json({ ok: true });
       }
 
@@ -915,12 +936,15 @@ export async function POST(request: NextRequest) {
       if (cmd === '/bron360_test') {
         for (let i = 0; i < CHAIN.length; i++) await sendChainStep(chatId, i, { log: false, test: true });
         await sendBotMessage(chatId, 'это вся цепочка брони, как её увидит лист ожидания. кнопка оплаты у тебя на 10 ₽: после оплаты придёт место, интервью и уникализатор.', undefined, null);
+      } else if (cmd === '/bron360_cold') {
+        for (let i = 0; i < COLD_CHAIN.length; i++) await sendColdStep(chatId, i, { log: false, test: true });
+        await sendBotMessage(chatId, 'это холодная цепочка для пришедших с рилса 360, по одному сообщению в день. кнопка оплаты у тебя на 10 ₽.', undefined, null);
       } else if (cmd === '/bron360_stat') {
         await sendBotMessage(chatId, await bronStat(), undefined, null);
       } else if (cmd === '/bron360_run') {
         await sendBotMessage(chatId, JSON.stringify(await runBronCron()), undefined, null);
       } else {
-        await sendBotMessage(chatId, 'команды: /bron360_test, /bron360_stat, /bron360_run', undefined, null);
+        await sendBotMessage(chatId, 'команды: /bron360_test, /bron360_cold, /bron360_stat, /bron360_run', undefined, null);
       }
       return NextResponse.json({ ok: true });
     }
@@ -1069,6 +1093,12 @@ export async function POST(request: NextRequest) {
       // Сообщение пишется в переписку и уходит Саше; базе знаний отдаём
       // только вопросы.
       const caught = await catchClientReply(m);
+
+      // Человек из цепочки брони 360 написал боту: это Саше (рабочий аккаунт), а не базе знаний.
+      if (!caught && (await inBronChain(tgId))) {
+        await forwardBronReply(m);
+        return NextResponse.json({ ok: true });
+      }
 
       // Анкета сообщение не забрала — значит человек просто написал вопрос.
       // Отвечаем по материалам курса. Голосовые и файлы база знаний не берёт:
@@ -1293,6 +1323,28 @@ export async function POST(request: NextRequest) {
           await sendMessage(chatId, `что-то пошло не так с активацией. напиши сюда — открою доступ вручную.`);
         }
 
+        return NextResponse.json({ ok: true });
+      }
+
+      // Рилс 360 «мировой тренд»: слово «360» → директ ChatPlace → /start r360_<метка>.
+      // Экран с залётами и бронью, дальше холодная цепочка с кейсами (lib/bron360).
+      if (startParam === 'r360' || startParam.startsWith('r360_')) {
+        const tg = update.message.from?.id || chatId;
+        await prisma.user.upsert({
+          where: { telegramId: BigInt(tg) },
+          create: { telegramId: BigInt(tg), username: username || null, firstName: update.message.from?.first_name || null },
+          update: {},
+        });
+        const src = startParam.slice('r360'.length).replace(/^_/, '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32) || 'direct';
+        await reelStart(tg, src);
+        await trackEvent({
+          event_type: 'bot_start',
+          user_id: tg,
+          username: username || undefined,
+          first_name: fullName || undefined,
+          utm_source: startParam.startsWith('r360_') ? startParam : 'r360_direct',
+          metadata: { product: 'bron360', src, startParam, delivered: true },
+        });
         return NextResponse.json({ ok: true });
       }
 
@@ -1762,6 +1814,34 @@ ${formatPrice(deal.price)} · доступ на ${formatDays(deal.days)}`,
             inline_keyboard: [[{ text: 'забронировать за 2 000 ₽', web_app: { url: payUrl(tg, 'start') } }]],
           }, null);
         }
+        return NextResponse.json({ ok: true });
+      }
+
+      // Пост в ТГ: /start bron360_<метка> → кнопка открывает страницу оффера в мини-аппе,
+      // бронь с кнопки внизу страницы (оплата получает u и метку). Метка видна в «Постах».
+      if (startParam.startsWith('bron360_')) {
+        const tg = update.message.from?.id || chatId;
+        const src = startParam.slice('bron360_'.length).toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32) || 'post';
+        await prisma.user.upsert({
+          where: { telegramId: BigInt(tg) },
+          create: { telegramId: BigInt(tg), username: username || null, firstName: update.message.from?.first_name || null },
+          update: {},
+        });
+        if (await hasBron(tg)) {
+          await sendBotMessage(chatId, ALREADY_TEXT((await seatOf(tg)) ?? 1), undefined, null);
+        } else {
+          await sendBotMessage(chatId, BRON_POST_TEXT, {
+            inline_keyboard: [[{ text: 'посмотреть и забронировать', web_app: { url: offerUrl(tg, src) } }]],
+          }, null);
+        }
+        await trackEvent({
+          event_type: 'bot_start',
+          user_id: tg,
+          username: username || undefined,
+          first_name: fullName || undefined,
+          utm_source: `bron360_${src}`,
+          metadata: { product: 'bron360', src, startParam, delivered: true },
+        });
         return NextResponse.json({ ok: true });
       }
 

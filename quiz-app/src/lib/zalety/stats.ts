@@ -11,6 +11,34 @@ async function people(ev: string, days: number) {
     WHERE type = 'zalety_ev' AND metadata->>'ev' = ${ev} AND created_at > NOW() - (${days}::int * interval '1 day')`);
 }
 
+// Weekly cohorts by the first open (weeks start Monday, Moscow time): how many of them opened again
+// in the next 1, 2 and 3 weeks. The quest bar is w1 >= 30%.
+export async function cohorts() {
+  const rows = await prisma.$queryRaw<{ cohort: string; people: number; w1: number; w2: number; w3: number }[]>`
+    WITH o AS (SELECT telegram_id, date_trunc('week', created_at + interval '3 hours')::date AS wk FROM events
+               WHERE type = 'zalety_ev' AND metadata->>'ev' = 'open' AND telegram_id IS NOT NULL GROUP BY 1, 2),
+         f AS (SELECT telegram_id, MIN(wk) AS c FROM o GROUP BY 1)
+    SELECT f.c::text AS cohort, COUNT(DISTINCT f.telegram_id)::int AS people,
+      COUNT(DISTINCT o.telegram_id) FILTER (WHERE o.wk = f.c + 7)::int AS w1,
+      COUNT(DISTINCT o.telegram_id) FILTER (WHERE o.wk = f.c + 14)::int AS w2,
+      COUNT(DISTINCT o.telegram_id) FILTER (WHERE o.wk = f.c + 21)::int AS w3
+    FROM f LEFT JOIN o USING (telegram_id) GROUP BY 1 ORDER BY 1`;
+  // a week that has not finished yet is not a result: mark which columns are already closed
+  const thisWeek = new Date(Date.now() + 3 * 3600e3);
+  thisWeek.setUTCDate(thisWeek.getUTCDate() - ((thisWeek.getUTCDay() + 6) % 7));
+  const monday = thisWeek.toISOString().slice(0, 10);
+  const closed = (cohort: string, k: number) => {
+    const d = new Date(cohort + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + 7 * k);
+    return d.toISOString().slice(0, 10) < monday;
+  };
+  type Row = (typeof rows)[number];
+  return rows.map((r: Row) => ({
+    cohort: r.cohort, people: r.people,
+    w1: closed(r.cohort, 1) ? r.w1 : null, w2: closed(r.cohort, 2) ? r.w2 : null, w3: closed(r.cohort, 3) ? r.w3 : null,
+  }));
+}
+
 export async function weekStats(days = 7) {
   const [openPeople, cardPeople, reelPeople, refViewPeople, refSharePeople, pickerPeople, blockedPeople, subScreenPeople, subRetryPeople] =
     await Promise.all(['open', 'card_view', 'reel_open', 'ref_view', 'ref_share', 'picker', 'niche_blocked', 'sub_screen', 'sub_retry'].map((e) => people(e, days)));
@@ -33,8 +61,11 @@ export async function weekStats(days = 7) {
     FROM events WHERE type = 'zalety_ev' AND metadata->>'ev' IN ('cta_view', 'cta_click')
       AND created_at > NOW() - (${days}::int * interval '1 day')
     GROUP BY 1 ORDER BY 1`;
+  // 25.12: place in the person's own carousel (meta.i), not the number in the bank (meta.pos):
+  // with a sub the cards are re-ranked, so by pos the funnel came out broken (22.12: 94 people saw
+  // a card, pos1 only 60, and pos3 50 was above pos2 42). Old events have no i: they fall back to pos.
   const depth = await prisma.$queryRaw<{ pos: number; n: bigint }[]>`
-    SELECT (metadata->>'pos')::int AS pos, COUNT(DISTINCT telegram_id)::bigint AS n FROM events
+    SELECT COALESCE((metadata->>'i')::int, (metadata->>'pos')::int) AS pos, COUNT(DISTINCT telegram_id)::bigint AS n FROM events
     WHERE type = 'zalety_ev' AND metadata->>'ev' = 'card_view' AND created_at > NOW() - (${days}::int * interval '1 day')
     GROUP BY 1 ORDER BY 1`;
   const opensBySrc = await prisma.$queryRaw<{ src: string; n: bigint }[]>`
