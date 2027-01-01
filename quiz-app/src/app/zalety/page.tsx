@@ -301,9 +301,17 @@ function LockedCard({ more, onOpen }: { more: number; onOpen: () => void }) {
 // screen away instead of three. Scroll-snap, the next card peeks out; dots + «N из M» under the row.
 // 17.12: the dots were the only hint that the week has more than one hit, and people scroll down, not
 // sideways: «N из M» next to them and a full-width «Следующий залёт →» right under the card.
-function PickCarousel({ children, count, onTrack }: { children: React.ReactNode; count: number; onTrack: Track }) {
+// 01.01: on the last card the row just ended silently, and the week's whole product is over in
+// 27-39 s. In place of «Следующий залёт →» there is now the promise of the next Monday.
+function PickCarousel({ children, count, onTrack, tail }: { children: React.ReactNode; count: number; onTrack: Track; tail?: React.ReactNode }) {
   const row = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
+  const last = at >= count - 1;
+  useEffect(() => {
+    if (!last || count < 2) return;
+    try { if (sessionStorage.getItem('zl:weekend')) return; sessionStorage.setItem('zl:weekend', '1'); } catch { /* count anyway */ }
+    onTrack('week_end', { count });
+  }, [last, count, onTrack]);
   const onScroll = () => {
     const el = row.current; if (!el) return;
     const w = (el.firstElementChild as HTMLElement | null)?.offsetWidth || el.clientWidth;
@@ -324,7 +332,7 @@ function PickCarousel({ children, count, onTrack }: { children: React.ReactNode;
         <span className="zl-car-of">{at + 1} из {count}</span>
       </div>
       <div className="zl-car-row" ref={row} onScroll={onScroll}>{children}</div>
-      {at < count - 1 && (
+      {last ? tail : (
         <button type="button" className="zl-car-next" onClick={() => {
           haptic((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp, 'light');
           onTrack('card_next', { to: at + 2 });
@@ -828,7 +836,20 @@ function ZaletyInner() {
           {data.picks.length === 0 ? (
             <div className="zl-card"><p className="zl-p">На этой неделе по этой нише не нашлось залётов, которые стоит брать. Мусор не присылаю, следующие будут в понедельник.</p></div>
           ) : (
-            <PickCarousel count={data.picks.length} onTrack={track}>
+            <PickCarousel count={data.picks.length} onTrack={track} tail={data.week === latest ? (
+              <div className="zl-car-end">
+                <b>Это все залёты этой недели</b>
+                {data.choice?.notify === false ? (
+                  <>
+                    <span>Следующие {data.picks.length} по нише «{choice.title}» будут в понедельник, но уведомления у тебя выключены</span>
+                    <button type="button" className="zl-car-end-cta" disabled={busy}
+                      onClick={() => { haptic(tgRef.current, 'light'); void save({ notify: true }); }}>Напомнить в понедельник</button>
+                  </>
+                ) : (
+                  <span>Следующие {data.picks.length} по нише «{choice.title}» будут в понедельник</span>
+                )}
+              </div>
+            ) : undefined}>
               {data.picks.map((p, i) => <PickCard key={p.code} p={p} place={i + 1} onOpen={openLink} onTrack={track} subTitle={p.sub ? subTitles[p.sub] : undefined}
                 onMore={() => { haptic(tgRef.current, 'light'); track('pick_open', { pos: p.pos, code: p.code }); feedY.current = window.scrollY; setPickCode(p.code); setView('pick'); window.scrollTo({ top: 0 }); }} />)}
             </PickCarousel>
@@ -1043,6 +1064,17 @@ function ZaletyInner() {
           min-height: 48px; border-radius: 12px; cursor: pointer; background: var(--zl-accent-soft);
           border: 1px solid var(--zl-accent); color: var(--zl-accent);
           font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 15px; touch-action: manipulation;
+        }
+        .zl-car-end {
+          margin: 10px 16px 0; padding: 14px 16px; border-radius: 12px;
+          background: var(--zl-surface); border: 1px dashed var(--zl-line);
+        }
+        .zl-car-end b { display: block; font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 15.5px; line-height: 1.25; }
+        .zl-car-end span { display: block; margin-top: 4px; font-size: 13.5px; line-height: 1.4; color: var(--zl-muted); text-wrap: pretty; }
+        .zl-car-end-cta {
+          display: flex; align-items: center; justify-content: center; width: 100%; min-height: 46px; margin-top: 10px;
+          border-radius: 12px; cursor: pointer; background: var(--zl-accent-soft); border: 1px solid var(--zl-accent);
+          color: var(--zl-accent); font-family: 'Archivo', system-ui, sans-serif; font-weight: 800; font-size: 15px;
         }
         .zl-dots { display: flex; }
         .zl-dot { width: 22px; height: 44px; padding: 0; border: none; background: none; cursor: pointer; position: relative; touch-action: manipulation; }

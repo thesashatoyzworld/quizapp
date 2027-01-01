@@ -11,6 +11,7 @@ export const UI_EVENTS = [
   'niche_blocked', // tried to change the niche before nextChange
   'card_view',     // a reel card scrolled into view (meta.i: place in the person's carousel, pos: number in the bank, code)
   'card_next',     // «Следующий залёт →» under the card (meta.to: which card of the week it moves to)
+  'week_end',      // the last card of the week reached: the «новые в понедельник» block shown (meta.count)
   'pick_open',     // «Разбор →» / the cover in the feed: the full breakdown opened (meta.pos, code)
   'speech_open',   // «Текст ролика» unfolded (meta.code)
   'prompt_copy',   // «Скопировать промпт» inside the breakdown (meta.code)
